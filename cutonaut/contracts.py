@@ -100,11 +100,36 @@ AUDIO_FX = {
 ENVELOPES = {"gain", "gain_ramp", "mute", "fade_audio"}
 LEGACY_AUDIO = {key: value for key, value in AUDIO_FX.items()
                 if key not in {"delay", "reverb", "pitch_shift"}}
-VIDEO_FX = {"color": ({**COLOR, "gamma": num(.5, 2, default=1)}, ())}
-COLOR_12 = {**VIDEO_FX, "exposure": ({"ev": num(-3, 3)}, ("ev",)),
+VIDEO_FX = {"color": ({**COLOR, "gamma": num(.5, 2, default=1)}, ()),
+            "blur": ({"radius_rel": num(0, .1)}, ("radius_rel",))}
+DIRECTIONAL = {"angle_deg": num(-360, 360), "length_rel": num(0, .2)}
+POST_FX = {"blur", "directional_blur"}
+VISUAL_FILTERS = {"blur": ("gblur",), "directional_blur": ("geq",),
+                  "blend_modes": ("maskedmerge", "alphamerge", "blend")}
+MASK_PARAMS = {**CROP, "feather_rel": num(0, .2, default=0)}
+MASK = obj({"mask_id": ID, "type": enum("rect", "ellipse"), "space": enum("element", "canvas"),
+            "invert": BOOL, **MASK_PARAMS}, ("mask_id", "type", "space", *CROP))
+BLEND_MODES = ("normal", "multiply", "screen", "add", "overlay")
+TRANSITIONS = ("crossfade", "wipe", "slide", "push")
+DIRECTIONS = ("left_to_right", "right_to_left", "top_to_bottom", "bottom_to_top")
+GRADE_FX = {"color": VIDEO_FX["color"], "exposure": ({"ev": num(-3, 3)}, ("ev",)),
             "lut3d": ({"lut_asset_id": ID, "mix": UNIT}, ("lut_asset_id",))}
 POINT = obj({"x": num(-2, 3), "y": num(-2, 3)}, ("x", "y"))
-VIDEO_12 = {**COLOR_12, "corner_pin": ({"corners": arr(POINT, 4, 4)}, ("corners",))}
+VIDEO_12 = {**VIDEO_FX, **GRADE_FX, "corner_pin": ({"corners": arr(POINT, 4, 4)}, ("corners",)),
+            "directional_blur": (DIRECTIONAL, tuple(DIRECTIONAL))}
+EFFECT_ANIM = {kind: {k: v for k, v in params.items() if v.get("type") == "number"}
+               for kind, (params, _) in VIDEO_12.items()}
+COUNTER_VALUE = num(-10**9, 10**9)
+COUNTER = obj({"value": COUNTER_VALUE, "decimals": num(0, 3, integer=True), "prefix": string(64, 0),
+               "suffix": string(64, 0), "grouping": BOOL}, ("value",))
+CHAR_RANGE = {key: num(0, 1000, integer=True) for key in ("start_char", "end_char")}
+TEXT_STYLE = {"font_id": const("default"), "size_rel": num(.015, .2), "color": RGB,
+              "align": enum("left", "center", "right"), "outline_color": RGB, "outline_rel": num(0, .01)}
+TEXT_CONTENT = obj({**TEXT_STYLE, "content": string(1000), "reveal_fraction": UNIT,
+                    "spans": arr(obj({**CHAR_RANGE, "color": RGB, "size_scale": num(.25, 4), "bold": BOOL},
+                                     CHAR_RANGE), 64),
+                    "highlights": arr(obj({**CHAR_RANGE, **INTERVAL, "color": RGB},
+                                          (*CHAR_RANGE, *INTERVAL, "color")), 128)}, ("content",))
 TRANSFORM = {
     "x": num(-2, 3, default=.5), "y": num(-2, 3, default=.5),
     "width_rel": num(.001, 4), "height_rel": num(.001, 4),
@@ -112,8 +137,22 @@ TRANSFORM = {
     "anchor_x": UNIT, "anchor_y": UNIT, "rotation_deg": num(-3600, 3600, unit="degrees"),
     "flip_x": BOOL, "flip_y": BOOL,
 }
-VIDEO_ANIM = {"opacity": UNIT, "transform.x": TRANSFORM["x"], "transform.y": TRANSFORM["y"],
-              "transform.rotation_deg": TRANSFORM["rotation_deg"]}
+VIDEO_ANIM = {"opacity": UNIT, **{f"transform.{key}": TRANSFORM[key] for key in
+                                ("x", "y", "rotation_deg", "width_rel", "height_rel", "scale_x", "scale_y")},
+              **{f"crop.{key}": rule for key, rule in CROP.items()}}
+
+
+def scoped_paths(prefix, params):
+    return {f"^{prefix}\\.[A-Za-z0-9_-]{{1,80}}\\.{key}$": rule for key, rule in params.items()}
+
+
+def effect_paths(ops):
+    return scoped_paths("effects", {key: rule for kind in ops for key, rule in EFFECT_ANIM[kind].items()})
+
+
+def text_animation(version):
+    return {"text.size_rel": TEXT_STYLE["size_rel"], "text.reveal_fraction": UNIT,
+            **({"text.counter.value": COUNTER_VALUE} if version == "1.2" else {})}
 AUDIO_ANIM = {"audio.gain_db": GAIN, "audio.pan": num(-1, 1)}
 
 
@@ -122,16 +161,20 @@ def keys(value):
                    ("offset_ms", "value")), MAX_KEYS, 1)
 
 
-def animations(properties):
-    return arr(one(*(obj({"property": const(key), "keyframes": keys(rule)}, ("property", "keyframes"))
-                     for key, rule in properties.items())), len(properties))
+def animations(properties, patterns=None):
+    variants = [obj({"property": const(key), "keyframes": keys(rule)}, ("property", "keyframes"))
+                for key, rule in properties.items()]
+    variants.extend(obj({"property": {"type": "string", "pattern": pattern}, "keyframes": keys(rule)},
+                        ("property", "keyframes")) for pattern, rule in (patterns or {}).items())
+    return arr(one(*variants), 128 if patterns else len(properties))
 
 
-def commands(ops, *, layered=False, extended=False):
+def commands(ops, *, layered=False, extended=False, spatial_masks=False):
     variants = []
     for kind, (params, required) in ops.items():
         if layered:
-            variants.append(obj({"effect_id": ID, "type": const(kind), **INTERVAL,
+            mask = {"mask": MASK} if spatial_masks and kind in (*POST_FX, *GRADE_FX) else {}
+            variants.append(obj({"effect_id": ID, "type": const(kind), **INTERVAL, **mask,
                                  "params": obj(params, required)}, ("effect_id", "type", "params")))
         else:
             fields = dict(params)
@@ -155,26 +198,25 @@ def media_items(version, video):
     reference = {"source_id": ID, "asset_id": ID, "stream_index": INDEX, "retime": retime}
     exactly_one = {"oneOf": [{"required": ["source_id"]}, {"required": ["asset_id"]}]}
     if video:
+        ops = VIDEO_12 if version == "1.2" else VIDEO_FX
         visual = {**base, "fit": enum("contain", "cover"), "crop": obj(CROP, CROP),
-                  "transform": obj(TRANSFORM), "opacity": UNIT, "blend_mode": const("normal"),
-                  "effects": commands(VIDEO_12 if version == "1.2" else VIDEO_FX, layered=True),
-                  "animations": animations(VIDEO_ANIM),
-                  "masks": arr(obj({"mask_id": ID, "type": enum("rect", "ellipse"), "space": const("element"),
-                                    "invert": BOOL, "feather_rel": const(0), **CROP},
-                                   ("mask_id", "type", "space", *CROP)), 4)}
-        text = obj({"content": string(1000), "font_id": const("default"), "size_rel": num(.015, .2),
-                    "color": RGB, "align": const("center"), "outline_color": RGB, "outline_rel": num(0, .01)},
-                   ("content",))
+                  "transform": obj(TRANSFORM), "opacity": UNIT, "blend_mode": enum(*BLEND_MODES),
+                  "effects": commands(ops, layered=True, spatial_masks=True),
+                  "animations": {"$ref": f"#/$defs/visual_curves_{version}"}, "masks": arr(MASK, 4)}
+        text = (one(TEXT_CONTENT, obj({**TEXT_STYLE, "counter": COUNTER}, ("counter",)))
+                if version == "1.2" else TEXT_CONTENT)
+        text_visual = {**visual, "animations": {"$ref": f"#/$defs/text_curves_{version}"}}
         variants = [
             {**obj({**visual, **reference, "type": const("video")}, (*required, "retime", "stream_index")),
              **exactly_one},
             obj({**visual, "asset_id": ID, "type": const("image")}, (*required, "asset_id")),
             obj({**visual, "type": const("solid"), "color": RGB}, (*required, "color")),
-            obj({**visual, "type": const("text"), "text": text}, (*required, "text")),
+            obj({**text_visual, "type": const("text"), "text": text}, (*required, "text")),
         ]
         if version == "1.2":
             variants.append(obj({**base, "type": const("adjustment"), "opacity": UNIT,
-                                 "effects": commands(COLOR_12, layered=True), "animations": animations({"opacity": UNIT})},
+                                 "effects": commands(GRADE_FX, layered=True),
+                                 "animations": animations({"opacity": UNIT}, effect_paths(GRADE_FX))},
                                 (*required, "effects")))
             variants.append(obj({**visual, "type": const("sequence_video"), "sequence_id": ID, "retime": retime},
                                 (*required, "sequence_id", "retime")))
@@ -201,7 +243,15 @@ def header(kind):
     return {"kind": const(kind), "protocol_version": enum(*VERSIONS), "project_id": ID, "analysis_id": ID}
 
 
-def edit_version(version):
+def visual_curve_definitions(version):
+    if version == "1.0":
+        return {}
+    patterns = {**effect_paths(VIDEO_12 if version == "1.2" else VIDEO_FX), **scoped_paths("masks", MASK_PARAMS)}
+    return {f"visual_curves_{version}": animations(VIDEO_ANIM, patterns),
+            f"text_curves_{version}": animations({**VIDEO_ANIM, **text_animation(version)}, patterns)}
+
+
+def edit_version(version, *, standalone=True):
     extended = version != "1.0"
     clip = obj({"clip_id": ID, "source_id": ID, "in_ms": MS, "out_ms": SPAN,
                 "speed": num(.5, 2, default=1), "audio_streams": arr(INDEX, 8),
@@ -239,9 +289,11 @@ def edit_version(version):
                    ("trigger_bus_id", "threshold_dbfs", "attenuation_db", "attack_ms", "release_ms"))
         audio_tracks = obj({"track_id": ID, "items": media_items(version, False), "bus_id": ID, **mix},
                            ("track_id", "items"))
-        transition = obj({"from_item_id": ID, "to_item_id": ID, "type": const("crossfade"),
-                          "duration_ms": num(50, 3000, integer=True), "easing": enum(*INTERPOLATION)},
-                         ("from_item_id", "to_item_id", "type", "duration_ms"))
+        transition_fields = {"from_item_id": ID, "to_item_id": ID,
+                             "duration_ms": num(50, 3000, integer=True), "easing": enum(*INTERPOLATION)}
+        transition = one(obj({**transition_fields, "type": const("crossfade")}, ("from_item_id", "to_item_id", "type", "duration_ms")),
+                         obj({**transition_fields, "type": enum(*TRANSITIONS[1:]), "direction": enum(*DIRECTIONS)},
+                             ("from_item_id", "to_item_id", "type", "duration_ms", "direction")))
         video_tracks = obj({"track_id": ID, "items": media_items(version, True), "transitions": arr(transition)},
                            ("track_id", "items"))
         bus = obj({"bus_id": ID, **mix, "ducking": duck}, ("bus_id",))
@@ -267,7 +319,8 @@ def edit_version(version):
             "stems": arr(obj({"artifact_id": ID, "bus_ids": arr(ID, 8, 1), "format": const("wav")},
                              ("artifact_id", "bus_ids", "format")), 8),
         })
-    return {**obj(fields, (*header("edit_plan"), "plan_id", "output")), "oneOf": formats}
+    return {**obj(fields, (*header("edit_plan"), "plan_id", "output")), "oneOf": formats,
+            **({"$defs": visual_curve_definitions(version)} if standalone else {})}
 
 
 EVIDENCE = {
@@ -325,7 +378,12 @@ KINDS = ("analysis_manifest", "capabilities", "evidence_request", "evidence_resp
 
 def generate_schemas():
     for kind in KINDS:
-        body = one(*(edit_version(version) for version in VERSIONS)) if kind == "edit_plan" else exchange_schema(kind)
+        if kind == "edit_plan":
+            definitions = {key: rule for version in VERSIONS
+                           for key, rule in visual_curve_definitions(version).items()}
+            body = {**one(*(edit_version(version, standalone=False) for version in VERSIONS)), "$defs": definitions}
+        else:
+            body = exchange_schema(kind)
         name = kind.replace("_", "-")
         write_json(SCHEMA_DIR / f"{name}.schema.json",
                    {"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -347,7 +405,7 @@ def validate_doc(doc, kind):
         raise CrabError("UNSUPPORTED_VERSION", f"Supported versions: {', '.join(VERSIONS)}", "/protocol_version")
     schema = schema_for(kind)
     if kind == "edit_plan":
-        schema = schema["oneOf"][VERSIONS.index(version)]
+        schema = {**schema["oneOf"][VERSIONS.index(version)], "$defs": schema["$defs"]}
     error = next(Draft202012Validator(schema).iter_errors(doc), None)
     if error is None:
         return
@@ -370,6 +428,7 @@ def validate_doc(doc, kind):
 
 def capabilities(machine, project=None):
     filters = set(machine["filters"])
+    visual_effects = [kind for kind in VIDEO_12 if filters.issuperset(VISUAL_FILTERS.get(kind, ()))]
     return {
         "kind": "capabilities", "protocol_version": "1.2", "engine_version": __version__,
         "supported_protocol_versions": list(VERSIONS),
@@ -381,16 +440,39 @@ def capabilities(machine, project=None):
             "transitions": ["cut", "crossfade"], "evidence": list(EVIDENCE),
             "master_normalization": ["off", "two_pass"] if "loudnorm" in filters else [],
             "composition": {"video_items": ["video", "image", "solid", "text"], "audio_items": ["audio", "tone"],
-                            "video_effects": list(VIDEO_FX),
+                            "video_effects": [kind for kind in VIDEO_FX if kind in visual_effects],
                             "audio_effects": [fx for fx in AUDIO_FX if fx not in {"pitch_shift", "denoise"}
                                               or {"pitch_shift": "rubberband", "denoise": "afftdn"}[fx] in filters],
-                            "animations": {"video": list(VIDEO_ANIM), "audio": list(AUDIO_ANIM),
+                            "animations": {"video": [*VIDEO_ANIM, *text_animation("1.2"),
+                                                                    *[f"masks.<mask_id>.{key}" for key in MASK_PARAMS]],
+                                           "effect_parameters": {kind: list(params) for kind, params in EFFECT_ANIM.items()
+                                                                 if kind in visual_effects and params},
+                                           "audio": list(AUDIO_ANIM),
                                            "1.2_track_and_bus": ["gain_db"], "interpolation": list(INTERPOLATION)},
                             "retime_video": ["rate", "hold", "ramp"], "retime_audio": ["rate"],
-                            "masks": ["rect", "ellipse"], "video_track_transitions": ["crossfade"], "ducking": True,
+                            "masks": ["rect", "ellipse"], "mask_spaces": ["element", "canvas"],
+                            "mask_feather_rel": MASK_PARAMS["feather_rel"],
+                            "effect_masks": {**dict.fromkeys(GRADE_FX, "element"), **dict.fromkeys(sorted(POST_FX), "canvas")},
+                            "video_track_transitions": list(TRANSITIONS), "transition_directions": list(DIRECTIONS),
+                            "blend_modes": list(BLEND_MODES if filters.issuperset(VISUAL_FILTERS["blend_modes"]) else ("normal",)),
+                            "text": ["spans", "highlights", "reveal_fraction", "counter_1.2"], "ducking": True,
                             "delivery_1.2": ["chapters", "subtitles", "stills", "stems"], "tail_1.2": True,
                             "video_items_1.2": ["adjustment", "sequence_video"], "audio_items_1.2": ["sequence_audio"],
-                            "color_effects_1.2": list(COLOR_12), "spatial_effects_1.2": ["corner_pin"],
+                            "color_effects_1.2": list(GRADE_FX),
+                            "spatial_effects_1.2": [kind for kind in ("corner_pin", "directional_blur")
+                                                    if kind in visual_effects],
+                            "visual_profile": {
+                                "clock": "Global output frame grid; sampled visual curves use rational milliseconds",
+                                "blur": "Gaussian sigma = radius_rel × shorter canvas side, color only",
+                                "directional_blur": "Nine equally weighted bilinear samples along a centered line; "
+                                                    "clamp to canvas edge; clockwise degrees from right; alpha unchanged",
+                                "mask_feather": "Linear ramp centered at edge; rect pixel distances, ellipse "
+                                                "normalized radial distance scaled by the smaller semi-axis",
+                                "blend_space": "8-bit nonlinear SDR RGB; multiply A*B, screen 1-(1-A)*(1-B), "
+                                               "add min(1,A+B), overlay 2*A*B for A<=0.5 else 1-2*(1-A)*(1-B). "
+                                               "A is the backdrop, B is the layer; normalized channels, source-over alpha",
+                                "required_ffmpeg_filters": {kind: list(names) for kind, names in VISUAL_FILTERS.items()},
+                            },
                             "sequence_retime_1.2": ["rate=1"]},
         },
         "limitations": {"max_items": MAX_ITEMS, "max_keyframes": MAX_KEYS, "max_tracks_per_type": MAX_TRACKS,

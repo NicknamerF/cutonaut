@@ -1,11 +1,15 @@
+import hashlib
 import math
 import os
 import shutil
+from io import BytesIO
 from pathlib import Path
 
 from . import __version__
 from .common import CrabError, digest, notice
-from .curves import expression
+from .contracts import POST_FX
+from .curves import expression, keyframes, value_at
+from .typography import counter_text, rasterize
 from .media import ffmpeg, hardware, media_input, probe, seconds
 from .project import stream_of
 from .timeline import require
@@ -64,6 +68,10 @@ class Graph:
         self.inputs = []
         self.filters = []
         self.texts = 0
+        self.batch_count = self.count
+        self.frame_index = None
+        self.decoded = {}
+        self.stream_splits = {}
 
     def input(self, args):
         index = len(self.inputs)
@@ -75,6 +83,28 @@ class Graph:
         self.filters.append(f"{source}{filters}[{label}]")
         return f"[{label}]"
 
+    def source_frame(self, item, local, decode):
+        if self.frame_index is None:
+            return decode(local)
+        index = self.frame_index
+        base = local - self.tl.frame_time(index)
+        key = (id(item), base)
+        if key not in self.decoded:
+            previous_count, previous_span = self.count, self.span
+            self.count, self.span = self.batch_count, seconds(self.tl.frame_time(self.batch_count))
+            try:
+                source = decode(base)
+            finally:
+                self.count, self.span = previous_count, previous_span
+            marker = len(self.filters)
+            self.filters.append("")
+            self.decoded[key] = (source, marker)
+            self.stream_splits[marker] = []
+        source, marker = self.decoded[key]
+        branch = f"[src{marker}_{index}_{len(self.stream_splits[marker])}]"
+        self.stream_splits[marker].append(branch)
+        return self.chain(branch, f"trim=start_frame={index}:end_frame={index+1},setpts=PTS-STARTPTS")
+
     def split(self, label):
         prefix = f"v{len(self.filters)}"
         first, second = f"[{prefix}a]", f"[{prefix}b]"
@@ -84,7 +114,29 @@ class Graph:
     def blend(self, original, changed, mix):
         return self.chain(original + changed, f"blend=all_expr='A*(1-({mix}))+B*({mix})':shortest=1")
 
-    def grade(self, label, item, local):
+    def sampled(self, item, prefix, params, local):
+        result = dict(params)
+        for curve in item.options.get("animations", []):
+            name = curve["property"]
+            if name.startswith(prefix + "."):
+                field = name[len(prefix)+1:]
+                result[field] = float(value_at(curve["keyframes"], None, local))
+        return result
+
+    def visual_expression(self, item, name, default, local, clock):
+        if self.frame_index is not None:
+            return str(float(value_at(keyframes(item.options, name), default, local)))
+        return expression(item.options, name, default, clock)
+
+    def effect_params(self, item, effect, local):
+        if "effect_id" in effect:
+            return self.sampled(item, f"effects.{effect['effect_id']}", effect["params"], local)
+        return effect
+
+    def mask_params(self, item, mask, local):
+        return self.sampled(item, f"masks.{mask['mask_id']}", mask, local)
+
+    def grade(self, label, item, local, width, height):
         active = [fx for fx in item.options.get("effects", []) if fx["type"] in {"color", "exposure", "lut3d"}
                   and fx.get("start_ms", 0) <= local < fx.get("end_ms", item.duration)]
         if not active:
@@ -93,7 +145,10 @@ class Graph:
         alpha = self.chain(alpha, "alphaextract")
         image = self.chain(image, "format=yuv420p")
         for fx in active:
-            p = fx.get("params", fx)
+            p = self.effect_params(item, fx, local)
+            mask = self.mask_params(item, fx["mask"], local) if "mask" in fx else None
+            if mask:
+                before_mask, image = self.split(image)
             if fx["type"] == "color":
                 image = self.chain(image, f"eq=brightness={p.get('brightness', 0)}:contrast={p.get('contrast', 1)}:"
                                    f"saturation={p.get('saturation', 1)}:gamma={p.get('gamma', 1)}")
@@ -111,13 +166,48 @@ class Graph:
                     image = self.chain(image, f"lut3d=file={filename}:interp=tetrahedral,format=yuv420p")
                 if 0 < mix < 1:
                     image = self.blend(before, image, str(mix))
+            if mask:
+                image = self.blend(before_mask, image, self.mask_factor(self.sized_mask(mask, width, height)))
         return self.chain(image + alpha, "alphamerge,format=yuva420p")
 
     def canvas(self, bg, width=None, height=None):
         return self.chain("", f"color=c={bg}:s={width or self.w}x{height or self.h}:r={self.fps}:"
                           f"d={self.span},format=yuva420p")
 
-    def text(self, item, width, height):
+    def styled_text(self, item, width, height, local):
+        payload = self.sampled(item, "text", item.options["text"], local)
+        if "counter" in payload:
+            counter = payload["counter"]
+            value = value_at(keyframes(item.options, "text.counter.value"), counter["value"], local)
+            content = counter_text(counter, value)
+        else:
+            content = payload["content"]
+        font = font_path()
+        if font is None:
+            raise CrabError("FONT_UNAVAILABLE", "Install Arial, Segoe UI, or DejaVu Sans", exit_code=3)
+        bold_name = {"arial.ttf": "arialbd.ttf", "segoeui.ttf": "segoeuib.ttf",
+                     "DejaVuSans.ttf": "DejaVuSans-Bold.ttf"}[font.name]
+        bold = font.with_name(bold_name)
+        require(bold.is_file() or not any(row.get("bold") for row in payload.get("spans", [])),
+                "FONT_UNAVAILABLE", f"Install the bold companion font {bold_name}")
+        image = rasterize(payload, content, width, height, self.h, local, font, bold, item.id)
+        png = BytesIO()
+        image.save(png, format="PNG")
+        data = png.getvalue()
+        name = f"styled-{hashlib.sha256(data).hexdigest()}.png"
+        path = self.work / name
+        if not path.exists():
+            path.write_bytes(data)
+        return self.chain("", f"movie={name},format=yuva420p,loop=loop={self.count-1}:size=1:start=0,"
+                          f"settb=expr=1/({self.fps}),setpts=N,trim=end_frame={self.count}")
+
+    def text(self, item, width, height, local):
+        if not item.options.get("legacy_overlay"):
+            text = item.options["text"]
+            if (any(k in text for k in ("counter", "spans", "highlights", "reveal_fraction"))
+                    or text.get("align", "center") != "center"
+                    or any(row["property"].startswith("text.") for row in item.options.get("animations", []))):
+                return self.styled_text(item, width, height, local)
         options = item.options
         payload = options if options.get("legacy_overlay") else options["text"]
         content = payload["text" if options.get("legacy_overlay") else "content"]
@@ -175,9 +265,8 @@ class Graph:
                       f"fps={self.fps}:start_time=0:round=near", f"trim=end_frame={self.count}"])
         return self.chain(source, ",".join(chain))
 
-    def geometry(self, item, source_w, source_h):
+    def geometry(self, item, source_w, source_h, transform):
         cfg = item.options
-        transform = cfg.get("transform", {})
         if item.clip:
             return self.w, self.h, .5, .5, .5, .5
         if cfg.get("legacy_overlay"):
@@ -200,26 +289,41 @@ class Graph:
                 width = height * source_w / source_h
             else:
                 height = width * source_h / source_w
-        return (even(width * transform.get("scale_x", 1)), even(height * transform.get("scale_y", 1)),
-                transform.get("x", .5), transform.get("y", .5),
+        return (width, height, transform.get("x", .5), transform.get("y", .5),
                 transform.get("anchor_x", .5), transform.get("anchor_y", .5))
 
     def alpha(self, label, opacity, masks):
-        if not masks and opacity == "1":
+        if not masks and opacity in ("1", "1.0"):
             return label
         if not masks and opacity.replace(".", "", 1).isdigit():
             return self.chain(label, f"format=rgba,colorchannelmixer=aa={opacity},format=yuva420p")
         factors = [f"({opacity})"]
-        for mask in masks:
-            x, y, w, h = (mask[key] for key in ("x", "y", "w", "h"))
-            if mask["type"] == "rect":
-                unit = f"between(X/W,{x},{x+w})*between(Y/H,{y},{y+h})"
-            else:
-                unit = f"lte(pow((X/W-{x+w/2})/{w/2},2)+pow((Y/H-{y+h/2})/{h/2},2),1)"
-            factors.append(f"(1-({unit}))" if mask.get("invert") else f"({unit})")
+        factors.extend(f"({self.mask_factor(mask)})" for mask in masks)
         alpha = "*".join(factors)
         return self.chain(label, "format=yuva420p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
                           f"a='alpha(X,Y)*{alpha}'")
+
+    def mask_factor(self, mask):
+        x, y, w, h = (mask[key] for key in ("x", "y", "w", "h"))
+        feather = mask.get("feather_rel", 0)
+        if mask["type"] == "rect":
+            if feather:
+                horizontal = f"min(X/W-{x},{x+w}-X/W)*{mask['_aspect_x']}"
+                vertical = f"min(Y/H-{y},{y+h}-Y/H)*{mask['_aspect_y']}"
+                unit = f"clip(min({horizontal},{vertical})/{feather}+0.5,0,1)"
+            else:
+                unit = f"between(X/W,{x},{x+w})*between(Y/H,{y},{y+h})"
+        else:
+            radius = f"hypot((X/W-{x+w/2})/{w/2},(Y/H-{y+h/2})/{h/2})"
+            if feather:
+                axis = min(w*mask["_aspect_x"], h*mask["_aspect_y"])/2
+                unit = f"clip((1-{radius})*{axis/feather}+0.5,0,1)"
+            else:
+                unit = f"lte({radius},1)"
+        return f"(1-({unit}))" if mask.get("invert") else unit
+
+    def sized_mask(self, mask, width, height):
+        return {**mask, "_aspect_x": width/min(width, height), "_aspect_y": height/min(width, height)}
 
     def warp(self, label, params):
         points = [(row["x"], row["y"]) for row in params["corners"]]
@@ -235,7 +339,11 @@ class Graph:
                           f"a='alpha(X,Y)*{polygon}'")
 
     def prepare(self, item, local):
-        crop = item.options.get("crop") or current_effect(item, "crop", local)
+        options = item.options
+        crop = options.get("crop") or current_effect(item, "crop", local)
+        animated_crop = any(row["property"].startswith("crop.") for row in options.get("animations", []))
+        if animated_crop:
+            crop = self.sampled(item, "crop", crop or {"x": 0, "y": 0, "w": 1, "h": 1}, local)
         sw, sh = self.w, self.h
         if item.entry:
             stream = stream_of(item.entry, "video", item.streams[0] if item.streams else None)
@@ -244,14 +352,23 @@ class Graph:
             sw, sh = item.sequence.output["width"], item.sequence.output["height"]
         if crop:
             sw, sh = sw * crop["w"], sh * crop["h"]
-        w, h, x, y, ax, ay = self.geometry(item, sw, sh)
-        require(w <= 7680 and h <= 7680 and w*h <= 16777216, "TRANSFORM_LIMIT",
+        transform = self.sampled(item, "transform", options.get("transform", {}), local)
+        w, h, x, y, ax, ay = self.geometry(item, sw, sh, transform)
+        scaled_w = even(w * transform.get("scale_x", 1))
+        scaled_h = even(h * transform.get("scale_y", 1))
+        if any(keyframes(options, f"transform.{key}") for key in ("scale_x", "scale_y")):
+            w, h = even(w), even(h)
+        else:
+            # Previously accepted static scales size the fit box.
+            w, h = scaled_w, scaled_h
+        require(all(a <= 7680 and b <= 7680 and a*b <= 16777216 for a, b in ((w, h), (scaled_w, scaled_h)))
+                and all(transform.get(f"{axis}_rel", 1) * transform.get(scale, 1) <= 4
+                        for axis, scale in (("width", "scale_x"), ("height", "scale_y"))), "TRANSFORM_LIMIT",
                 f"Element {item.id} exceeds scaled pixel budget")
-        transform = item.options.get("transform", {})
         clock_t = f"(1000*t+{float(local):.9f})"
         clock_T = f"(1000*T+{float(local):.9f})"
         if item.type == "text":
-            label = self.text(item, w, h)
+            label = self.text(item, w, h, local)
         elif item.type == "solid":
             label = self.canvas(color(item.options["color"]), w, h)
         else:
@@ -265,15 +382,18 @@ class Graph:
                 finally:
                     self.tl, self.w, self.h, self.now = previous
             elif item.type == "image":
-                idx = self.input(["-loop", "1", "-framerate", self.fps, *media_input(item.entry["path"])])
-                label = f"[{idx}:v:0]"
+                def decode_image(_):
+                    idx = self.input(["-loop", "1", "-framerate", self.fps, *media_input(item.entry["path"])])
+                    return f"[{idx}:v:0]"
+                label = self.source_frame(item, local, decode_image)
             else:
-                label = self.input_video(item, max(0, local))
+                label = self.source_frame(item, local, lambda offset: self.input_video(item, max(0, offset)))
             # Scale to square-pixel display geometry before applying normalized crop and fit.
             filters = ["scale=iw*sar:ih:flags=bicubic", "setsar=1"]
             if crop:
-                filters.append(f"crop=w=max(2\\,iw*{crop['w']}):h=max(2\\,ih*{crop['h']}):"
-                               f"x=iw*{crop['x']}:y=ih*{crop['y']}")
+                minimum = 1 if animated_crop else 2
+                filters.append(f"crop=w=max({minimum}\\,iw*{crop['w']}):h=max({minimum}\\,ih*{crop['h']}):"
+                               f"x=iw*{crop['x']}:y=ih*{crop['y']}:exact={int(animated_crop)}")
             cover = item.options.get("fit") == "cover"
             filters.extend(["format=yuva420p",
                             f"scale={w}:{h}:force_original_aspect_ratio={'increase' if cover else 'decrease'}:"
@@ -294,7 +414,7 @@ class Graph:
             label = self.chain(label, f"zoompan=z='{z}':x='clip(iw*{zoom.get('cx', .5)}-iw/(2*zoom),0,iw-iw/zoom)':"
                                f"y='clip(ih*{zoom.get('cy', .5)}-ih/(2*zoom),0,ih-ih/zoom)':"
                                f"d=1:s={w}x{h}:fps={self.fps},format=yuva420p")
-        label = self.grade(label, item, local)
+        label = self.grade(label, item, local, w, h)
         for fx in item.options.get("effects", []):
             if fx["type"] == "blur_region" and fx["start_ms"] <= local < fx["end_ms"]:
                 left, top = 2 * int(fx["x"] * w / 2), 2 * int(fx["y"] * h / 2)
@@ -309,6 +429,16 @@ class Graph:
                 if overlay.start <= local < overlay.end:
                     overlay_label, ox, oy = self.prepare(overlay, local - overlay.start)
                     label = self.overlay(label, overlay_label, ox, oy)
+        masks = [self.mask_params(item, mask, local) for mask in options.get("masks", [])]
+        element_masks = [self.sized_mask(mask, w, h) for mask in masks if mask["space"] == "element"]
+        original_masks = element_masks and not any(
+            keyframes(options, f"masks.{mask['mask_id']}.{field}") or mask.get("feather_rel")
+            for mask in element_masks for field in ("x", "y", "w", "h", "feather_rel"))
+        if element_masks and not original_masks:
+            label = self.alpha(label, "1", element_masks)
+        if (w, h) != (scaled_w, scaled_h):
+            w, h = scaled_w, scaled_h
+            label = self.chain(label, f"scale={w}:{h}:flags=bicubic,setsar=1")
         if transform.get("flip_x"):
             label = self.chain(label, "hflip")
         if transform.get("flip_y"):
@@ -320,44 +450,121 @@ class Graph:
             mix = f"{fade['from_opacity']}+({delta})*clip((1000*T+{elapsed})/{length},0,1)"
             label = self.alpha(label, mix, [])
             label = self.overlay(self.canvas(color(self.tl.output["background"])), label, "0", "0")
-        opacity = expression(item.options, "opacity", item.options.get("opacity", 1), clock_T)
-        label = self.alpha(label, opacity, item.options.get("masks", []))
+        opacity = self.visual_expression(item, "opacity", options.get("opacity", 1), local, clock_T)
+        label = self.alpha(label, opacity, element_masks if original_masks else [])
         if warp := current_effect(item, "corner_pin", local):
-            return self.warp(label, warp), "0", "0"
-        angle = expression(item.options, "transform.rotation_deg", transform.get("rotation_deg", 0), clock_t)
-        if angle != "0":
+            return self.canvas_filters(self.warp(label, warp), item, local), "0", "0"
+        angle = self.visual_expression(item, "transform.rotation_deg", transform.get("rotation_deg", 0), local, clock_t)
+        if angle not in ("0", "0.0"):
             side = even(math.hypot(w, h) + 2)
             label = self.chain(label, f"rotate=angle='({angle})*PI/180':ow={side}:oh={side}:fillcolor=black@0")
         # In a sequential dissolve the incoming opaque clip replaces the outgoing sample gradually.
         if item.clip and item.cross_in and local < item.cross_in:
             label = self.alpha(label, f"clip(({clock_T})/{float(item.cross_in):.9f},0,1)", [])
-        px = expression(item.options, "transform.x", x, clock_t)
-        py = expression(item.options, "transform.y", y, clock_t)
+        px = self.visual_expression(item, "transform.x", x, local, clock_t)
+        py = self.visual_expression(item, "transform.y", y, local, clock_t)
         dx, dy = (.5 - ax) * w, (.5 - ay) * h
         fx = f"main_w*({px})-overlay_w/2"
         fy = f"main_h*({py})-overlay_h/2"
         if dx or dy:
             fx += f"+({dx})*cos(({angle})*PI/180)-({dy})*sin(({angle})*PI/180)"
             fy += f"+({dx})*sin(({angle})*PI/180)+({dy})*cos(({angle})*PI/180)"
+        if (any(mask["space"] == "canvas" for mask in masks)
+                or any(effect["type"] in POST_FX for effect in options.get("effects", []))):
+            frame = self.overlay(self.canvas("black@0"), label, fx, fy)
+            return self.canvas_filters(frame, item, local), "0", "0"
         return label, fx, fy
+
+    def canvas_filters(self, frame, item, local):
+        for effect in item.options.get("effects", []):
+            if (effect["type"] not in POST_FX
+                    or not effect.get("start_ms", 0) <= local < effect.get("end_ms", item.duration)):
+                continue
+            params = self.effect_params(item, effect, local)
+            size = min(self.w, self.h)
+            if effect["type"] == "blur":
+                sigma = params["radius_rel"] * size
+                if not sigma:
+                    continue
+                filters = f"gblur=sigma={sigma}:steps=2:planes=7"
+            else:
+                length = params["length_rel"]
+                if not length:
+                    continue
+                angle = math.radians(params["angle_deg"])
+                dx, dy = length*size*math.cos(angle), length*size*math.sin(angle)
+                channels = []
+                for key, name in (("lum", "lum"), ("cb", "cb"), ("cr", "cr")):
+                    denom_w, denom_h = (self.w, self.h) if key == "lum" else (self.w/2, self.h/2)
+                    taps = [f"{name}(X+({k*dx/(8*denom_w):.12g})*W,Y+({k*dy/(8*denom_h):.12g})*H)"
+                            for k in range(-4, 5)]
+                    channels.append(f"{key}='({'+'.join(taps)})/9'")
+                filters = "geq=" + ":".join([*channels, "a='alpha(X,Y)'"])
+            if "mask" in effect:
+                original, frame = self.split(frame)
+            frame = self.chain(frame, filters)
+            if "mask" in effect:
+                mask = self.mask_params(item, effect["mask"], local)
+                frame = self.blend(original, frame, self.mask_factor(self.sized_mask(mask, self.w, self.h)))
+        masks = [self.sized_mask(self.mask_params(item, mask, local), self.w, self.h)
+                 for mask in item.options.get("masks", []) if mask["space"] == "canvas"]
+        return self.alpha(frame, "1", masks)
 
     def overlay(self, canvas, image, x, y):
         return self.chain(canvas + image, f"overlay=x='{x}':y='{y}':eval=frame:format=yuv420:shortest=1")
 
+    def layer_blend(self, canvas, image, mode):
+        # Blend straight SDR RGB. Use destination alpha to interpolate between source RGB
+        # and the blend function before ordinary source-over.
+        backdrop, original = self.split(self.chain(canvas, "format=gbrap"))
+        backdrop, backdrop_alpha = self.split(backdrop)
+        overlay, overlay_alpha = self.split(self.chain(image, "format=gbrap"))
+        overlay = self.chain(overlay, "format=gbrp")
+        backdrop = self.chain(backdrop, "format=gbrp")
+        overlay, overlay_copy = self.split(overlay)
+        formulas = {"multiply": "A*B/255", "screen": "255-(255-A)*(255-B)/255",
+                    "add": "min(A+B,255)", "overlay": "if(lte(A,127.5),2*A*B/255,255-2*(255-A)*(255-B)/255)"}
+        blended = self.chain(backdrop + overlay, f"blend=all_expr='{formulas[mode]}':shortest=1")
+        coverage = self.chain(backdrop_alpha, "alphaextract,scale=in_range=full:out_range=full,format=gbrp")
+        fill = self.chain(overlay_copy + blended + coverage, "maskedmerge")
+        alpha = self.chain(overlay_alpha, "alphaextract")
+        source = self.chain(fill + alpha, "alphamerge,format=yuva420p")
+        return self.overlay(original, source, "0", "0")
+
     def transition(self, canvas, outgoing, incoming):
-        labels = []
+        frames = []
         for item in (outgoing, incoming):
             image, x, y = self.prepare(item, self.now - item.start)
-            frame = self.overlay(self.canvas("black@0"), image, x, y)
-            labels.append(self.chain(frame, "format=yuva420p,premultiply=inplace=1"))
+            frames.append(self.overlay(self.canvas("black@0"), image, x, y))
         interval = float(incoming.cross_in)
         local = float(self.now - incoming.start)
         u = f"clip((1000*T+{local})/{interval},0,1)"
         mix = {"linear": u, "ease_in": f"pow({u},2)", "ease_out": f"(1-pow(1-({u}),2))",
                "ease_in_out": f"(pow({u},2)*(3-2*({u})))", "step": f"gte({u},1)"}[incoming.cross_easing]
-        blended = self.blend(*labels, mix)
-        frame = self.chain(blended, "unpremultiply=inplace=1,format=yuva420p")
-        return self.overlay(canvas, frame, "0", "0")
+        kind = incoming.cross_type
+        direction = incoming.cross_direction
+        if kind == "crossfade":
+            labels = [self.chain(frame, "format=yuva420p,premultiply=inplace=1") for frame in frames]
+            blended = self.blend(*labels, mix)
+            frame = self.chain(blended, "unpremultiply=inplace=1,format=yuva420p")
+        elif kind == "wipe":
+            axis = {"left_to_right": "X/W", "right_to_left": "(W-1-X)/W",
+                    "top_to_bottom": "Y/H", "bottom_to_top": "(H-1-Y)/H"}[direction]
+            frame = self.blend(*frames, f"lt({axis},{mix})")
+        else:
+            horizontal = direction in {"left_to_right", "right_to_left"}
+            sign = 1 if direction in {"left_to_right", "top_to_bottom"} else -1
+            extent = (self.w if horizontal else self.h) * sign
+            # Use one even-pixel displacement for both frames so 4:2:0
+            # overlay rounding cannot introduce a seam at their shared edge.
+            shift = f"2*floor(({abs(extent)}/2)*({mix.replace('T', 't')}))"
+            distance = f"({sign})*({shift})"
+            def moved(base, overlay, offset):
+                return self.overlay(base, overlay, offset if horizontal else "0", "0" if horizontal else offset)
+            frame = (moved(self.canvas("black@0"), frames[0], distance) if kind == "push" else frames[0])
+            frame = moved(frame, frames[1], f"{distance}-({extent})")
+        mode = incoming.options.get("blend_mode", "normal")
+        return (self.overlay(canvas, frame, "0", "0") if mode == "normal" else self.layer_blend(canvas, frame, mode))
 
     def composite(self, layers):
         require(len(layers) <= 16, "LAYERS_LIMIT", "At most 16 simultaneously visible items per sequence")
@@ -370,19 +577,55 @@ class Graph:
             local = self.now - item.start
             if item.type == "adjustment":
                 original, changed = self.split(canvas)
-                changed = self.grade(changed, item, local)
+                changed = self.grade(changed, item, local, self.w, self.h)
                 opacity = expression(item.options, "opacity", item.options.get("opacity", 1), f"(1000*T+{float(local)})")
                 canvas = self.blend(original, changed, opacity)
             else:
                 label, x, y = self.prepare(item, local)
-                canvas = self.overlay(canvas, label, x, y)
+                mode = item.options.get("blend_mode", "normal")
+                if mode == "normal":
+                    canvas = self.overlay(canvas, label, x, y)
+                else:
+                    frame = self.overlay(self.canvas("black@0"), label, x, y)
+                    canvas = self.layer_blend(canvas, frame, mode)
         return canvas
 
     def build(self, layers):
-        canvas = self.composite(layers)
+        if self.count > 1 and sampled_layers(layers, self.now):
+            frames = []
+            initial = self.now
+            self.count = 1
+            self.span = seconds(self.tl.frame_time(1))
+            for index in range(self.batch_count):
+                self.frame_index = index
+                self.now = initial + self.tl.frame_time(index)
+                label = self.composite(layers)
+                frames.append(self.chain(label, "trim=end_frame=1,setpts=PTS-STARTPTS"))
+            for source, marker in self.decoded.values():
+                branches = self.stream_splits[marker]
+                op = f"split={len(branches)}" if len(branches) > 1 else "null"
+                self.filters[marker] = source + op + "".join(branches)
+            canvas = self.chain("".join(frames), f"concat=n={len(frames)}:v=1:a=0,settb=expr=1/({self.fps}),setpts=N")
+        else:
+            canvas = self.composite(layers)
         require(len(self.inputs) <= 32, "LAYERS_LIMIT", "At most 32 simultaneous media inputs in expanded video graph")
         out = self.chain(canvas, "format=yuv420p")
         return [arg for args in self.inputs for arg in args], out
+
+
+def sampled_layers(layers, clock):
+    for layer in layers:
+        for item in layer if isinstance(layer, tuple) else (layer,):
+            for curve in item.options.get("animations", []):
+                if len(curve["keyframes"]) > 1 and curve["property"] not in {
+                    "opacity", "transform.x", "transform.y", "transform.rotation_deg"
+                }:
+                    return True
+            if item.sequence:
+                local = item.segments[0].start + clock - item.start
+                if sampled_layers(active_layers(item.sequence, local), local):
+                    return True
+    return False
 
 
 def timeline_boundaries(tl):
@@ -395,6 +638,8 @@ def timeline_boundaries(tl):
                 times.append(cursor)
             for child in item.options.get("overlays", []):
                 times.extend([item.start + child.start, item.start + child.end])
+            for highlight in item.options.get("text", {}).get("highlights", []) if not item.options.get("legacy_overlay") else []:
+                times.extend(item.start + highlight[key] for key in ("start_ms", "end_ms"))
             for effect in item.options.get("effects", []):
                 times += [item.start + effect[key] for key in ("start_ms", "end_ms") if key in effect]
             if item.sequence:
@@ -409,7 +654,9 @@ def boundaries(tl, start, end):
     cuts.update(tl.frame(point) for point in timeline_boundaries(tl) if start < tl.frame(point) < end)
     span = max(1, int(30 * tl.fps))
     for left, right in zip(sorted(cuts), sorted(cuts)[1:]):
-        yield from ((pos, min(right, pos + span)) for pos in range(left, right, span))
+        clock = tl.frame_time(left)
+        count = min(span, 8) if sampled_layers(active_layers(tl, clock), clock) else span
+        yield from ((pos, min(right, pos + count)) for pos in range(left, right, count))
 
 
 def encoder(codec, quality):
@@ -463,7 +710,7 @@ def render_video(tl, project, work, start, end, requested):
         contents = [file.read_text(encoding="utf-8") for file in
                     (work / f"caption-{i}.txt" for i in range(1, graph.texts + 1))]
         font = (work / "font.ttf").read_bytes().hex() if contents else ""
-        key = digest([__version__, "video-5", machine["ffmpeg"], codec, tl.output, hi-lo, graph.filters,
+        key = digest([__version__, "video-6", machine["ffmpeg"], codec, tl.output, hi-lo, graph.filters,
                       [Path(arg).name if isinstance(arg, Path) else arg for arg in inputs],
                       resources, contents, digest(font)])
         cached = cache_dir / f"{key}.mp4"

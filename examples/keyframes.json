@@ -1,0 +1,353 @@
+{
+  "kind": "edit_plan",
+  "protocol_version": "1.2",
+  "project_id": "cutonaut_demo",
+  "analysis_id": "replace_with_analysis_id",
+  "plan_id": "keyframe_demo",
+  "output": {
+    "width": 640,
+    "height": 360,
+    "fps_num": 24
+  },
+  "composition": {
+    "duration_ms": 2500,
+    "video_tracks": [
+      {
+        "track_id": "scene",
+        "items": [
+          {
+            "item_id": "source",
+            "type": "video",
+            "start_ms": 0,
+            "duration_ms": 2000,
+            "source_id": "demo_source",
+            "stream_index": 0,
+            "retime": {
+              "source_start_ms": 0,
+              "segments": [
+                {
+                  "mode": "rate",
+                  "rate": 1,
+                  "duration_ms": 2000
+                }
+              ]
+            },
+            "fit": "cover",
+            "effects": [
+              {
+                "effect_id": "soften",
+                "type": "blur",
+                "params": {
+                  "radius_rel": 0
+                },
+                "mask": {
+                  "mask_id": "window",
+                  "type": "ellipse",
+                  "space": "canvas",
+                  "x": 0.15,
+                  "y": 0.15,
+                  "w": 0.35,
+                  "h": 0.5,
+                  "feather_rel": 0.08
+                }
+              },
+              {
+                "effect_id": "streak",
+                "type": "directional_blur",
+                "start_ms": 1600,
+                "end_ms": 2000,
+                "params": {
+                  "length_rel": 0,
+                  "angle_deg": 0
+                }
+              }
+            ],
+            "animations": [
+              {
+                "property": "crop.x",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 0,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 240,
+                    "value": 0.1
+                  },
+                  {
+                    "offset_ms": 1200,
+                    "value": 0.2,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 1450,
+                    "value": 0
+                  }
+                ]
+              },
+              {
+                "property": "crop.w",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 1,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 240,
+                    "value": 0.8
+                  },
+                  {
+                    "offset_ms": 1200,
+                    "value": 0.7,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 1450,
+                    "value": 1
+                  }
+                ]
+              },
+              {
+                "property": "transform.scale_x",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 1,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 240,
+                    "value": 1.15,
+                    "interpolation": "ease_out"
+                  },
+                  {
+                    "offset_ms": 1200,
+                    "value": 1.45,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 1450,
+                    "value": 1
+                  }
+                ]
+              },
+              {
+                "property": "transform.scale_y",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 1,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 240,
+                    "value": 1.15,
+                    "interpolation": "ease_out"
+                  },
+                  {
+                    "offset_ms": 1200,
+                    "value": 1.45,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 1450,
+                    "value": 1
+                  }
+                ]
+              },
+              {
+                "property": "transform.x",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 0.5,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 1450,
+                    "value": 0.53,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 1510,
+                    "value": 0.47,
+                    "interpolation": "step"
+                  },
+                  {
+                    "offset_ms": 1570,
+                    "value": 0.5
+                  }
+                ]
+              },
+              {
+                "property": "effects.soften.radius_rel",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 0
+                  },
+                  {
+                    "offset_ms": 1200,
+                    "value": 0.06
+                  },
+                  {
+                    "offset_ms": 1600,
+                    "value": 0
+                  }
+                ]
+              },
+              {
+                "property": "masks.window.x",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 0.15
+                  },
+                  {
+                    "offset_ms": 1200,
+                    "value": 0.48
+                  }
+                ]
+              },
+              {
+                "property": "masks.window.w",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 0.35
+                  },
+                  {
+                    "offset_ms": 1200,
+                    "value": 0.25
+                  }
+                ]
+              },
+              {
+                "property": "effects.streak.length_rel",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 0
+                  },
+                  {
+                    "offset_ms": 1600,
+                    "value": 0
+                  },
+                  {
+                    "offset_ms": 2000,
+                    "value": 0.12
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "item_id": "end",
+            "type": "solid",
+            "start_ms": 1600,
+            "duration_ms": 900,
+            "color": "#223353"
+          }
+        ],
+        "transitions": [
+          {
+            "from_item_id": "source",
+            "to_item_id": "end",
+            "type": "push",
+            "duration_ms": 400,
+            "direction": "right_to_left",
+            "easing": "ease_in_out"
+          }
+        ]
+      },
+      {
+        "track_id": "type",
+        "items": [
+          {
+            "item_id": "headline",
+            "type": "text",
+            "start_ms": 0,
+            "duration_ms": 1250,
+            "transform": {
+              "y": 0.23,
+              "height_rel": 0.35
+            },
+            "text": {
+              "content": "НАБОР ОЧКОВ",
+              "size_rel": 0.08,
+              "spans": [
+                {
+                  "start_char": 0,
+                  "end_char": 5,
+                  "bold": true,
+                  "size_scale": 1.15,
+                  "color": "#98D4FF"
+                }
+              ],
+              "highlights": [
+                {
+                  "start_char": 6,
+                  "end_char": 11,
+                  "start_ms": 450,
+                  "end_ms": 1000,
+                  "color": "#FFCC30"
+                }
+              ]
+            },
+            "animations": [
+              {
+                "property": "text.reveal_fraction",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 0
+                  },
+                  {
+                    "offset_ms": 400,
+                    "value": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "item_id": "score",
+            "type": "text",
+            "start_ms": 1250,
+            "duration_ms": 1250,
+            "transform": {
+              "y": 0.78,
+              "height_rel": 0.3
+            },
+            "text": {
+              "size_rel": 0.095,
+              "counter": {
+                "value": 0,
+                "prefix": "Очки: "
+              }
+            },
+            "animations": [
+              {
+                "property": "text.counter.value",
+                "keyframes": [
+                  {
+                    "offset_ms": 0,
+                    "value": 0,
+                    "interpolation": "ease_out"
+                  },
+                  {
+                    "offset_ms": 950,
+                    "value": 42
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "audio_tracks": []
+  }
+}

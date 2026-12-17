@@ -62,7 +62,8 @@
         "tone"
       ],
       "video_effects": [
-        "color"
+        "color",
+        "blur"
       ],
       "audio_effects": [
         "gain",
@@ -83,8 +84,45 @@
           "opacity",
           "transform.x",
           "transform.y",
-          "transform.rotation_deg"
+          "transform.rotation_deg",
+          "transform.width_rel",
+          "transform.height_rel",
+          "transform.scale_x",
+          "transform.scale_y",
+          "crop.x",
+          "crop.y",
+          "crop.w",
+          "crop.h",
+          "text.size_rel",
+          "text.reveal_fraction",
+          "text.counter.value",
+          "masks.<mask_id>.x",
+          "masks.<mask_id>.y",
+          "masks.<mask_id>.w",
+          "masks.<mask_id>.h",
+          "masks.<mask_id>.feather_rel"
         ],
+        "effect_parameters": {
+          "color": [
+            "brightness",
+            "contrast",
+            "saturation",
+            "gamma"
+          ],
+          "blur": [
+            "radius_rel"
+          ],
+          "exposure": [
+            "ev"
+          ],
+          "lut3d": [
+            "mix"
+          ],
+          "directional_blur": [
+            "angle_deg",
+            "length_rel"
+          ]
+        },
         "audio": [
           "audio.gain_db",
           "audio.pan"
@@ -112,8 +150,47 @@
         "rect",
         "ellipse"
       ],
+      "mask_spaces": [
+        "element",
+        "canvas"
+      ],
+      "mask_feather_rel": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 0.2,
+        "default": 0
+      },
+      "effect_masks": {
+        "color": "element",
+        "exposure": "element",
+        "lut3d": "element",
+        "blur": "canvas",
+        "directional_blur": "canvas"
+      },
       "video_track_transitions": [
-        "crossfade"
+        "crossfade",
+        "wipe",
+        "slide",
+        "push"
+      ],
+      "transition_directions": [
+        "left_to_right",
+        "right_to_left",
+        "top_to_bottom",
+        "bottom_to_top"
+      ],
+      "blend_modes": [
+        "normal",
+        "multiply",
+        "screen",
+        "add",
+        "overlay"
+      ],
+      "text": [
+        "spans",
+        "highlights",
+        "reveal_fraction",
+        "counter_1.2"
       ],
       "ducking": true,
       "delivery_1.2": [
@@ -136,8 +213,29 @@
         "lut3d"
       ],
       "spatial_effects_1.2": [
-        "corner_pin"
+        "corner_pin",
+        "directional_blur"
       ],
+      "visual_profile": {
+        "clock": "Global output frame grid; sampled visual curves use rational milliseconds",
+        "blur": "Gaussian sigma = radius_rel × shorter canvas side, color only",
+        "directional_blur": "Nine equally weighted bilinear samples along a centered line; clamp to canvas edge; clockwise degrees from right; alpha unchanged",
+        "mask_feather": "Linear ramp centered at edge; rect pixel distances, ellipse normalized radial distance scaled by the smaller semi-axis",
+        "blend_space": "8-bit nonlinear SDR RGB; multiply A*B, screen 1-(1-A)*(1-B), add min(1,A+B), overlay 2*A*B for A<=0.5 else 1-2*(1-A)*(1-B). A is the backdrop, B is the layer; normalized channels, source-over alpha",
+        "required_ffmpeg_filters": {
+          "blur": [
+            "gblur"
+          ],
+          "directional_blur": [
+            "geq"
+          ],
+          "blend_modes": [
+            "maskedmerge",
+            "alphamerge",
+            "blend"
+          ]
+        }
+      },
       "sequence_retime_1.2": [
         "rate=1"
       ]

@@ -117,6 +117,188 @@ class WorkflowTest(unittest.TestCase):
         path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         return path
 
+    @staticmethod
+    def curve(name, *points):
+        return {"property": name, "keyframes": [
+            {"offset_ms": row[0], "value": row[1], **({"interpolation": row[2]} if len(row) == 3 else {})}
+            for row in points]}
+
+    @staticmethod
+    def solid(name, color, start=0, duration=1000, **options):
+        return {"item_id": name, "type": "solid", "color": color, "start_ms": start, "duration_ms": duration, **options}
+
+    def visual_plan(self, name, items, duration=1000, transitions=(), version="1.2"):
+        tracks = [{"track_id": f"track_{i}", "items": group,
+                   **({"transitions": list(transitions)} if i == 0 and transitions else {})}
+                  for i, group in enumerate(items)]
+        return self.store(self.plan(name, version, composition={
+            "duration_ms": duration, "video_tracks": tracks, "audio_tracks": []}))
+
+    def test_animated_punch_in_pan_and_shake(self):
+        video = self.project.parent / "face.mp4"
+        ff("-f", "lavfi", "-i", "color=black:s=320x320,drawbox=x=135:y=130:w=50:h=60:color=white:t=fill,"
+           "drawbox=x=145:y=146:w=8:h=8:color=black:t=fill,drawbox=x=167:y=146:w=8:h=8:color=black:t=fill",
+           "-r", "20", "-t", "1.6", "-c:v", "libx264", "-threads", "1", video)
+        self.call("import", video, "--kind", "video", "--id", "face")
+        item = {"item_id": "face", "type": "video", "asset_id": "face", "stream_index": 0,
+                "retime": rate(0, 1600), "start_ms": 0, "duration_ms": 1600,
+                "animations": [
+                    self.curve("transform.scale_x", (0, 1, "step"), (200, 1.5), (600, 2, "step"), (800, 1), (850, 1.15), (950, 1.08), (1000, 1)),
+                    self.curve("transform.scale_y", (0, 1, "step"), (200, 1.3), (600, 1.6, "step"), (800, 1), (850, 1.12), (950, 1.05), (1000, 1)),
+                    self.curve("transform.width_rel", (0, 1, "step"), (1000, .8), (1200, 1)),
+                    self.curve("transform.height_rel", (0, 1, "step"), (1000, .7), (1200, 1)),
+                    self.curve("transform.x", (0, .5, "step"), (850, .58, "step"), (950, .42, "step"), (1100, .5)),
+                    self.curve("transform.y", (0, .5, "step"), (850, .47, "step"), (950, .53, "step"), (1100, .5)),
+                    self.curve("transform.rotation_deg", (0, 0, "step"), (850, 5, "step"), (950, -5), (1100, 0)),
+                ]}
+        out = self.call("render", self.visual_plan("face_zoom", [[item]], 1600), "--encoder", "cpu")["output"]
+        self.assertLess(pixel(out, .15, 194, 170)[0], 24)
+        self.assertGreater(pixel(out, .2, 194, 170)[0], 225)  # first punched frame
+        self.assertLess(pixel(out, .2, 205, 170)[0], 24)
+        self.assertGreater(pixel(out, .6, 205, 170)[0], 225)  # smooth ramp enlarged the face
+        self.assertGreater(pixel(out, .75, 205, 170)[0], 225)
+        self.assertLess(pixel(out, .8, 205, 170)[0], 24)      # exact hard return
+        self.assertGreater(pixel(out, .85, 200, 165)[0], 225)
+        self.assertGreater(pixel(out, .95, 116, 170)[0], 225)
+        self.assertLess(pixel(out, .95, 200, 165)[0], 24)
+        self.assertLess(pixel(out, 1, 160, 155)[0], 24)
+        self.assertGreater(pixel(out, 1.2, 160, 155)[0], 225)
+
+        # The crop window sweeps across the enlarged face and changes its dimensions.
+        item["animations"] = [self.curve("crop.x", (0, .25), (800, .45)),
+                              self.curve("crop.y", (0, .20), (800, .33)),
+                              self.curve("crop.w", (0, .5), (800, .4)),
+                              self.curve("crop.h", (0, .5), (800, .4))]
+        item["fit"] = "cover"
+        out = self.call("render", self.visual_plan("face_pan", [[item]], 1600, version="1.1"),
+                        "--encoder", "cpu")["output"]
+        self.assertGreater(pixel(out, 0, 180, 210)[0], 225)
+        self.assertLess(pixel(out, .8, 180, 210)[0], 24)
+        self.assertGreater(pixel(out, .8, 45, 115)[0], 225)
+
+    def test_animated_effects_and_feathered_mask(self):
+        bars = self.project.parent / "animation-bars.png"
+        ff("-f", "lavfi", "-i", "color=black:s=320x320,drawbox=w=160:h=160:color=white:t=fill",
+           "-frames:v", "1", "-threads", "1", bars)
+        self.call("import", bars, "--kind", "image", "--id", "anim_bars")
+        image = {"item_id": "bars", "type": "image", "asset_id": "anim_bars", "start_ms": 0,
+                 "duration_ms": 1000, "effects": [{"effect_id": "soft", "type": "blur", "params": {"radius_rel": 0}}],
+                 "animations": [self.curve("effects.soft.radius_rel", (0, 0), (800, .1))]}
+        out = self.call("render", self.visual_plan("blur_ramp", [[image]]), "--encoder", "cpu")["output"]
+        samples = [pixel(out, t, 172, 80)[0] for t in (0, .2, .4, .8)]
+        self.assertLess(samples[0], 15)
+        self.assertTrue(all(a < b for a, b in zip(samples, samples[1:])), samples)
+
+        mask = {"mask_id": "window", "type": "rect", "space": "canvas", "x": .1, "y": .1,
+                "w": .3, "h": .35, "feather_rel": .1}
+        masked = self.solid("mask", "#FFFFFF", masks=[mask], animations=[
+            self.curve("masks.window.x", (0, .1), (800, .55)),
+            self.curve("masks.window.y", (0, .1), (800, .25)),
+            self.curve("masks.window.w", (0, .3), (800, .2)),
+            self.curve("masks.window.h", (0, .35), (800, .5)),
+            self.curve("masks.window.feather_rel", (0, .1), (800, .06))])
+        out = self.call("render", self.visual_plan("mask_move", [[masked]]), "--encoder", "cpu")["output"]
+        self.assertGreater(pixel(out, 0, 64, 80)[0], 225)
+        self.assertTrue(80 < pixel(out, 0, 32, 80)[0] < 175)
+        self.assertLess(pixel(out, .8, 64, 80)[0], 24)
+        self.assertTrue(80 < pixel(out, .8, 176, 120)[0] < 175)
+        self.assertGreater(pixel(out, .8, 200, 200)[0], 225)
+
+        image["effects"] = [{"effect_id": "streak", "type": "directional_blur",
+                             "params": {"length_rel": .2, "angle_deg": 0},
+                             "mask": {**mask, "x": .25, "y": .1, "w": .55, "h": .8}}]
+        image["animations"] = [self.curve("effects.streak.angle_deg", (0, 0, "step"), (500, 90))]
+        out = self.call("render", self.visual_plan("streak", [[image]]), "--encoder", "cpu")["output"]
+        self.assertGreater(pixel(out, 0, 173, 80)[0], 45)
+        self.assertLess(pixel(out, 0, 100, 173)[0], 25)
+        self.assertLess(pixel(out, .5, 173, 80)[0], 25)
+        self.assertGreater(pixel(out, .5, 100, 173)[0], 45)
+        self.assertLess(pixel(out, .5, 65, 173)[0], 25)
+
+    def test_spatial_transitions_and_rgb_modes(self):
+        for kind in ("wipe", "slide", "push"):
+            outgoing = self.solid("out", "#FF0000", duration=1000, masks=[
+                {"mask_id": "hole", "type": "rect", "space": "canvas", "invert": True,
+                 "x": .52, "y": 0, "w": .12, "h": 1}])
+            incoming = self.solid("in", "#00FF00", start=500, duration=1000, masks=[
+                {"mask_id": "hole", "type": "rect", "space": "canvas", "invert": True,
+                 "x": .65, "y": 0, "w": .15, "h": 1}])
+            transition = {"from_item_id": "out", "to_item_id": "in", "duration_ms": 500,
+                          "type": kind, "direction": "left_to_right"}
+            upper = self.solid("top", "#0000FF", duration=1500,
+                               transform={"x": .2, "y": .2, "width_rel": .15, "height_rel": .15})
+            out = self.call("render", self.visual_plan(f"transition_{kind}", [[outgoing, incoming], [upper]],
+                                                       1500, [transition]), "--encoder", "cpu")["output"]
+            self.assertGreater(pixel(out, .5, 40, 160)[0], 220)
+            self.assertGreater(pixel(out, .75, 40, 160)[1], 220)
+            self.assertGreater(pixel(out, .75, 64, 64)[2], 220)
+            self.assertGreater(pixel(out, .75, 250, 160)[0], 220)
+            self.assertEqual(pixel(out, .75, 70, 160)[0] > 220, kind == "slide")
+            self.assertEqual(pixel(out, .75, 174, 160)[0] > 220, kind == "push")
+
+        base = self.solid("base", "#606060")
+        modes = {"multiply": 48, "screen": 175, "add": 224, "overlay": 96}
+        items = [self.solid(mode, "#808080", start=i*250, duration=250, blend_mode=mode)
+                 for i, mode in enumerate(modes)]
+        out = self.call("render", self.visual_plan("rgb_modes", [[base], items]), "--encoder", "cpu")["output"]
+        for index, expected in enumerate(modes.values()):
+            self.assertLess(abs(pixel(out, index*.25+.1)[0]-expected), 10)
+        half = self.solid("half", "#808080", blend_mode="screen", opacity=.5)
+        out = self.call("render", self.visual_plan("rgb_half", [[base], [half]]), "--encoder", "cpu")["output"]
+        self.assertLess(abs(pixel(out, .1)[0]-136), 10)
+
+    def test_typography_and_counter_decoded(self):
+        def text(name, payload, start=0, duration=1000, **options):
+            return {"item_id": name, "type": "text", "start_ms": start, "duration_ms": duration,
+                    "text": {"size_rel": .12, "outline_rel": 0, **payload}, **options}
+
+        left = {"align": "left"}
+        counter = text("counter", {**left, "counter": {"value": -2, "prefix": "N ", "decimals": 1}},
+                       animations=[self.curve("text.counter.value", (0, -2), (800, 42))])
+        expected = [text(f"value_{i}", {**left, "content": value}, start=1000 + i*200, duration=200)
+                    for i, value in enumerate(("N -2.0", "N 20.0", "N 42.0"))]
+        out = self.call("render", self.visual_plan("counter_frames", [[counter, *expected]], 1600),
+                        "--encoder", "cpu")["output"]
+
+        def frame(path, time):
+            raw = ff("-ss", time, "-i", path, "-frames:v", "1", "-pix_fmt", "rgb24", "-threads", "1",
+                     "-f", "rawvideo", "-")
+            return np.frombuffer(raw, dtype=np.uint8).reshape(320, 320, 3)
+
+        for sample, reference in zip((0, .4, .8), (1, 1.2, 1.4)):
+            actual = frame(out, sample)[:, :, 0] > 128
+            target = frame(out, reference)[:, :, 0] > 128
+            self.assertGreater(np.count_nonzero(actual), 100)
+            self.assertLess(np.count_nonzero(actual ^ target), 25)
+
+        words = text("words", {"content": "GO NOW", "spans": [
+            {"start_char": 0, "end_char": 2, "bold": True, "size_scale": 1.2, "color": "#FF0000"}],
+            "highlights": [{"start_char": 3, "end_char": 6, "start_ms": 400, "end_ms": 800, "color": "#00FF00"}]},
+            animations=[self.curve("text.reveal_fraction", (0, .4, "step"), (200, 1))])
+        out = self.call("render", self.visual_plan("styled_words", [[words]]), "--encoder", "cpu")["output"]
+        first, highlighted, after = [frame(out, t) for t in (0, .4, .8)]
+        self.assertGreater(np.count_nonzero(first[:, :, 0] > 160), 200)
+        self.assertLess(np.count_nonzero(first[:, :, 1] > 100), 20)
+        self.assertGreater(np.count_nonzero((highlighted[:, :, 1] > 140) & (highlighted[:, :, 0] < 75)), 200)
+        self.assertGreater(np.count_nonzero((after[:, :, 1] > 140) & (after[:, :, 0] > 140)), 200)
+
+    def test_rejects_animation_target_and_intermediate_crop(self):
+        item = self.solid("mask", "#FFFFFF", masks=[
+            {"mask_id": "window", "space": "element", "type": "rect", "x": 0, "y": 0, "w": 1, "h": 1}],
+            animations=[self.curve("masks.window.x", (0, 0, "ease_out"), (800, .8)),
+                        self.curve("masks.window.w", (0, 1, "ease_in"), (800, .2))])
+        path = self.visual_plan("invalid_between", [[item]])
+        result = self.call("compile", path, status=2)
+        self.assertEqual(result["errors"][0]["code"], "INVALID_RECT")
+        item["animations"] = [self.curve("effects.missing.radius_rel", (0, 0), (800, .1))]
+        result = self.call("compile", self.visual_plan("invalid_target", [[item]]), status=2)
+        self.assertEqual(result["errors"][0]["code"], "ANIMATION_TARGET")
+        # A combining sequence cannot be split into differently styled runs.
+        text = {"item_id": "words", "type": "text", "start_ms": 0, "duration_ms": 1000,
+                "text": {"content": "e\u0301", "spans": [{"start_char": 0, "end_char": 1, "bold": True}]}}
+        result = self.call("compile", self.visual_plan("invalid_span", [[text]]), status=2)
+        self.assertEqual(result["errors"][0]["code"], "TEXT_SPAN")
+
     def test_cut_speed_loudness_and_revision(self):
         plan = self.plan("basic", timeline=[
             {"clip_id": "b", "source_id": "source", "in_ms": 2250, "out_ms": 3750, "speed": 2},

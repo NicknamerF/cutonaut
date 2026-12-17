@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 from .common import CrabError, digest, identifier, read_json
-from .contracts import ENVELOPES, MAX_DURATION, MAX_ITEMS, validate_doc
+from .contracts import EFFECT_ANIM, ENVELOPES, MASK_PARAMS, MAX_DURATION, MAX_ITEMS, POST_FX, VISUAL_FILTERS, validate_doc
+from .curves import rect_in_bounds
 from .media import hardware
 from .project import stream_of
 
@@ -65,6 +66,8 @@ class Item:
     luts: dict = field(default_factory=dict)
     sequence: Timeline | None = None
     cross_easing: str = "linear"
+    cross_type: str = "crossfade"
+    cross_direction: str | None = None
 
     @property
     def end(self):
@@ -217,13 +220,47 @@ def check_animation(curves, duration, options, path):
         require(times[0] == 0 and times[-1] <= duration and times == sorted(set(times)),
                 "INVALID_KEYFRAMES", "Keyframes must start at zero and increase within duration", path)
         require("interpolation" not in keys[-1], "INVALID_KEYFRAMES", "Last key has no interpolation", path)
+        parts = name.split(".")
         value = options
-        for part in name.split("."):
-            value = value.get(part)
-            if value is None:
-                break
+        if parts[0] == "effects":
+            target = next((fx for fx in options.get("effects", []) if fx["effect_id"] == parts[1]), None)
+            require(target is not None and parts[2] in EFFECT_ANIM[target["type"]],
+                    "ANIMATION_TARGET", f"Unknown animatable effect parameter {name}", path)
+            value = target["params"].get(parts[2])
+        elif parts[0] == "masks":
+            masks = [*options.get("masks", []), *(fx["mask"] for fx in options.get("effects", []) if "mask" in fx)]
+            target = next((mask for mask in masks if mask["mask_id"] == parts[1]), None)
+            require(target is not None and parts[2] in MASK_PARAMS, "ANIMATION_TARGET", f"Unknown mask {name}", path)
+            value = target.get(parts[2])
+        else:
+            for part in parts:
+                value = value.get(part)
+                if value is None:
+                    break
         require(value is None or value == keys[0]["value"], "KEYFRAME_BASE_CONFLICT",
                 f"Static {name} differs from its first keyframe", path)
+
+
+def check_composition_text(text, text_duration, path):
+    if "counter" in text:
+        for field in ("prefix", "suffix"):
+            check_text(text["counter"].get(field, ""), path)
+        return
+    content = text["content"]
+    check_text(content, path)
+    from .typography import graphemes
+    boundaries = {0, *(match.end() for match in graphemes(content))}
+    end = 0
+    for span in sorted(text.get("spans", []), key=lambda row: row["start_char"]):
+        a, b = span["start_char"], span["end_char"]
+        require(a in boundaries and b in boundaries and end <= a < b,
+                "TEXT_SPAN", "Spans must be disjoint, nonempty grapheme ranges", path)
+        end = b
+    for highlight in text.get("highlights", []):
+        a, b = highlight["start_char"], highlight["end_char"]
+        require(a in boundaries and b in boundaries and a < b and
+                0 <= highlight["start_ms"] < highlight["end_ms"] <= text_duration,
+                "TEXT_HIGHLIGHT", "Highlight requires a grapheme range and an interval inside the element", path)
 
 
 def check_effects(effects, duration, tl, path, *, audio=False, legacy=False, seen=None):
@@ -238,6 +275,9 @@ def check_effects(effects, duration, tl, path, *, audio=False, legacy=False, see
         params = effect if legacy else effect["params"]
         if kind in {"crop", "blur_region"}:
             check_rect(params, where)
+        if not audio and kind in POST_FX:
+            missing = set(VISUAL_FILTERS[kind]) - set(hardware()["filters"])
+            require(not missing, "FILTER_UNAVAILABLE", f"FFmpeg needs {', '.join(sorted(missing))}", where)
         if audio and kind not in ENVELOPES:
             require(start == 0 and end == nearest(duration), "EFFECT_INTERVAL_UNSUPPORTED",
                     f"{kind} requires a full-element interval", where)
@@ -433,15 +473,37 @@ def compile_composition(tl, project, state, item_ids, resolve_sequence=None):
                     require(tl.alpha_mode == "opaque", "ADJUSTMENT_ALPHA",
                             "Adjustment requires an opaque local canvas in this build", where)
                 elif item.type == "text":
-                    check_text(data["text"]["content"], where + "/text/content")
-                if "crop" in data:
-                    check_rect(data["crop"], where)
-                for mask in data.get("masks", []):
-                    check_rect(mask, where)
-                mask_ids = set()
-                for mask in data.get("masks", []):
-                    unique(mask["mask_id"], mask_ids, where)
+                    check_composition_text(data["text"], duration, where + "/text")
+                    for curve in data.get("animations", []):
+                        name = curve["property"]
+                        if name in {"text.counter.value", "text.reveal_fraction"}:
+                            require(("counter" in data["text"]) == (name == "text.counter.value"),
+                                    "ANIMATION_TARGET", f"Incompatible text field {name}", where)
                 check_animation(data.get("animations", []), duration, data, where)
+                if "crop" in data or any(c["property"].startswith("crop.") for c in data.get("animations", [])):
+                    # Preserve existing solid/text plans, where crop was accepted but had no visual effect.
+                    require(item.type in {"video", "image", "sequence_video"} or
+                            not any(c["property"].startswith("crop.") for c in data.get("animations", [])),
+                            "ANIMATION_TARGET", "Crop animation requires a media element", where)
+                    crop = data.get("crop", {"x": 0, "y": 0, "w": 1, "h": 1})
+                    check_rect(crop, where)
+                    require(rect_in_bounds(data, "crop", crop), "INVALID_RECT", "Animated crop exceeds source", where)
+                mask_ids = set()
+                masks = list(data.get("masks", []))
+                for effect in data.get("effects", []):
+                    if mask := effect.get("mask"):
+                        space = "canvas" if effect["type"] in POST_FX else "element"
+                        require(mask["space"] == space and item.type != "adjustment", "MASK_SPACE",
+                                f"Effect mask requires {space} space on a visual element", where)
+                        masks.append(mask)
+                for mask in masks:
+                    unique(mask["mask_id"], mask_ids, where)
+                    check_rect(mask, where)
+                    require(rect_in_bounds(data, f"masks.{mask['mask_id']}", mask), "INVALID_RECT",
+                            "Animated mask exceeds its coordinate space", where)
+                if data.get("blend_mode", "normal") != "normal":
+                    missing = set(VISUAL_FILTERS["blend_modes"]) - set(hardware()["filters"])
+                    require(not missing, "FILTER_UNAVAILABLE", f"FFmpeg needs {', '.join(sorted(missing))}", where)
                 check_effects(data.get("effects", []), duration, tl, where + "/effects", audio=is_audio)
                 for effect in data.get("effects", []):
                     if effect["type"] == "lut3d":
@@ -453,9 +515,11 @@ def compile_composition(tl, project, state, item_ids, resolve_sequence=None):
                                key=lambda fx: fx.get("start_ms", 0))
                 require(all(a.get("end_ms", duration) <= b.get("start_ms", 0) for a, b in zip(warps, warps[1:])),
                         "EFFECT_OVERLAP", "Corner pin intervals cannot overlap", where + "/effects")
-                transform = data.get("transform", {})
-                require(transform.get("width_rel", 1) * transform.get("scale_x", 1) <= 4 and
-                        transform.get("height_rel", 1) * transform.get("scale_y", 1) <= 4,
+                transform = {**data.get("transform", {}), **{
+                    row["property"].split(".")[1]: row["keyframes"][0]["value"]
+                    for row in data.get("animations", []) if row["property"].startswith("transform.")}}
+                require(frac(transform.get("width_rel", 1)) * frac(transform.get("scale_x", 1)) <= 4 and
+                        frac(transform.get("height_rel", 1)) * frac(transform.get("scale_y", 1)) <= 4,
                         "TRANSFORM_LIMIT", "Effective dimensions exceed 4 times canvas", where)
                 if is_audio:
                     channel = data.get("audio", {})
@@ -490,11 +554,13 @@ def compile_visual_transitions(track, transitions, path):
             require(current.type != "adjustment" and previous.type != "adjustment" and
                     overlap == transition["duration_ms"] and overlap < current.duration and
                     overlap + previous.cross_in < previous.duration,
-                    "TRANSITION_BOUNDS", "Crossfade must match adjacent overlap and leave a non-overlapped part", path)
+                    "TRANSITION_BOUNDS", "Transition must match adjacent overlap and leave a non-overlapped part", path)
             current.cross_in, previous.cross_out = overlap, overlap
             current.cross_easing = transition.get("easing", "linear")
+            current.cross_type = transition["type"]
+            current.cross_direction = transition.get("direction")
         else:
-            require(overlap <= 0, "TRACK_OVERLAP", "Visual overlap requires a crossfade on this track", path)
+            require(overlap <= 0, "TRACK_OVERLAP", "Visual overlap requires a transition on this track", path)
     require(not refs, "TRANSITION_REFERENCE", "Transition must point to adjacent items on this track", path)
 
 
@@ -555,8 +621,8 @@ def delivery_checks(tl):
     for spec in delivery.get("subtitles", []):
         unique(spec["artifact_id"], ids, "/delivery/subtitles")
         refs = spec["item_ids"]
-        require(len(set(refs)) == len(refs) and set(refs) <= text.keys(), "SUBTITLE_ITEM",
-                "Subtitle output requires distinct root text items", "/delivery/subtitles")
+        require(len(set(refs)) == len(refs) and set(refs) <= text.keys() and all("content" in text[ref].options["text"] for ref in refs), "SUBTITLE_ITEM",
+                "Subtitle output requires distinct root text items with content", "/delivery/subtitles")
         items = sorted((text[ref] for ref in refs), key=lambda item: item.start)
         require(all(a.end <= b.start for a, b in zip(items, items[1:])), "SUBTITLE_OVERLAP",
                 "Subtitle time ranges overlap", "/delivery/subtitles")

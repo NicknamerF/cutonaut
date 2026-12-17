@@ -34,7 +34,7 @@ def main():
     cli("import", media, "--id", "demo_source")
     analysis_id = cli("analyze", "--skip-asr")["analysis_id"]
     package = cli("export", analysis_id)
-    for template in ("edit_plan.json", "evidence_request.json"):
+    for template in ("edit_plan.json", "keyframes.json", "evidence_request.json"):
         doc = json.loads(Path(__file__).with_name(template).read_text(encoding="utf-8"))
         doc["analysis_id"] = analysis_id
         (project / template).write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -42,8 +42,10 @@ def main():
     cli("compile", project / "edit_plan.json")
     preview = cli("preview", project / "edit_plan.json")
     final = cli("render", project / "edit_plan.json")
+    keyframes = cli("render", project / "keyframes.json", "--encoder", "cpu")
     print(json.dumps({"analysis_package": package["package"], "preview": preview["output"],
                       "output": final["output"], "report": final["report_file"],
+                      "keyframes_output": keyframes["output"],
                       "status": final["report"]["status"]}, ensure_ascii=False, indent=2))
 
 
