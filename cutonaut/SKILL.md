@@ -16,3 +16,5 @@ For transcription on GPU, run `doctor --test-asr --device cuda --model DIR --jso
 If the source has multiple audio streams, run `survey-audio SOURCE_ID --json` before global ASR. Compare the sampled report and optionally use `--model DIR` for speech examples. Audition likely candidates before choosing ASR or mix inputs. Quiet samples and matching sampled PCM alone are insufficient to discard a stream.
 
 Use analysis and evidence cache counters to identify repeated work. Refresh only the required feature. Check `cache info` before maintenance. Pruning analysis data may require rerunning analysis before using an old revision for evidence or export.
+
+For evidence immediately after import, use `examples local-evidence-request` and omit `analysis_id`. Request several bounded SOURCE intervals in one JSON file. Use `--allow-media` for local images and excerpts, or choose local weights and device for word timings. Read the contact sheet index for decoded frame timestamps.

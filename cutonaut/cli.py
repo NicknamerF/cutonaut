@@ -22,6 +22,7 @@ EXAMPLES = {
     "edit-plan": "edit_plan.json",
     "keyframes": "keyframes.json",
     "evidence-request": "evidence_request.json",
+    "local-evidence-request": "local_evidence_request.json",
 }
 
 
@@ -116,7 +117,11 @@ def parser(machine_mode=False):
     export.add_argument("--protocol", choices=VERSIONS, default="1.1")
     request = command("evidence", "Answer a bounded evidence request using local project data.")
     request.add_argument("request", type=Path)
-    request.add_argument("--refresh", choices=("frames", "local"), action="append", default=[])
+    request.add_argument("--refresh", choices=("frames", "local", "asr"), action="append", default=[])
+    request.add_argument("--model", type=Path, help="local Faster Whisper weights for local transcript items")
+    request.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
+    request.add_argument("--language")
+    request.add_argument("--allow-cpu-fallback", action="store_true")
     cache = command("cache", "Inspect or prune project analytics and validation checkpoints.")
     cache.add_argument("action", choices=("info", "prune"))
     cache.add_argument("--group", choices=tuple(CACHE_GROUPS))
@@ -316,7 +321,9 @@ def execute(args):
             from .exchange import evidence, export_package
             if name == "export":
                 return export_package(project, args.analysis_id or latest_analysis(project), args.protocol)
-            return evidence(project, read_json(args.request), args.allow_media, refresh=args.refresh)
+            return evidence(project, read_json(args.request), args.allow_media, refresh=args.refresh,
+                            model=args.model or local_model(), device=args.device,
+                            language=args.language, allow_cpu_fallback=args.allow_cpu_fallback)
         from .timeline import compile_plan
         plan = read_json(args.plan or Path("edit_plan.json"))
         timeline = compile_plan(project, plan)

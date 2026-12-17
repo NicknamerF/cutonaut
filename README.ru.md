@@ -186,3 +186,7 @@ Cutonaut распространяется под [GNU Affero General Public Lice
 ### Кэш аналитики
 
 `analyze --json` сообщает о попаданиях и промахах по каждому виду вычислений. Используйте повторяемый `--refresh visual|audio|asr` в `analyze` или `--refresh frames|local` в `evidence`. Команда `cutonaut cache info --json` показывает объём кэша проекта, а `cutonaut cache prune --group validation --max-bytes 0 --json` удаляет подробности проверок. Положительный лимит в байтах удаляет самые старые файлы до достижения нужного объёма. Удалённые данные анализа можно восстановить повторным запуском с соответствующими настройками.
+
+### Evidence до глобального анализа
+
+После `cutonaut init` и `cutonaut import FILE` возьмите шаблон через `cutonaut examples local-evidence-request`. Подставьте зарегистрированные идентификаторы и диапазоны SOURCE в целых миллисекундах. Опустите `analysis_id` и запустите `cutonaut evidence REQUEST.json --json`. Добавьте `--allow-media` для кадров, контактных листов и отрывков или `--model DIR --device cpu` для локального распознавания с таймкодами слов. Поле `stream_index` позволяет исследовать отдельный поток перед выбором дорожек анализа и микса.

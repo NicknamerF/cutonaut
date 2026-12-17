@@ -1,9 +1,15 @@
 import json
+import os
+
+import numpy as np
+from PIL import Image
+import pytest
 import subprocess
 import sys
 from pathlib import Path
 
-from cutonaut.media import ffmpeg
+from cutonaut.media import ffmpeg, probe
+from cutonaut.common import file_hash
 from cutonaut.project import Project
 
 
@@ -104,3 +110,71 @@ def test_asr_cache_keys_isolate_model_backend_and_stream(tmp_path, monkeypatch):
     updated = analysis.analyze(project, device="cpu", **kwargs)
     assert updated["cache"]["asr"]["misses"] == 1
     assert updated["cache"]["audio"]["hits"] == updated["cache"]["visual"]["hits"] == 1
+
+def local_request(project, tmp_path, name, items):
+    path = tmp_path / (name + ".json")
+    path.write_text(json.dumps({"kind": "evidence_request", "protocol_version": "1.2",
+                                "project_id": project.id, "request_id": name, "items": items}), encoding="utf-8")
+    return path
+
+
+def test_local_evidence_batch_without_analysis(tmp_path):
+    project = multistream(tmp_path)
+    source = tmp_path / "multistream.mkv"
+    before = file_hash(source)
+    base = {"source_id": "test", "start_ms": 1050, "end_ms": 2200}
+    items = [
+        {**base, "type": "frame", "id": "still"},
+        {**base, "type": "contact_sheet", "id": "sheet", "step_ms": 500},
+        {**base, "type": "audio_excerpt", "id": "sound", "stream_index": 2},
+        {**base, "type": "video_excerpt", "id": "motion", "stream_index": 2},
+        {**base, "type": "audio_metrics", "id": "levels", "stream_index": 2},
+        {**base, "type": "event_list", "id": "events", "start_ms": 5000, "end_ms": 6000},
+        {**base, "type": "frame", "id": "bad", "source_id": "unregistered"},
+    ]
+    refused = cli(project, "evidence", local_request(project, tmp_path, "no_media", items))
+    assert [row["status"] for row in refused["items"]] == ["refused"] * 4 + ["ready", "ready", "refused"]
+    result = cli(project, "evidence", local_request(project, tmp_path, "local", items), "--allow-media")
+    assert [row["status"] for row in result["items"]] == ["ready"] * 6 + ["refused"]
+    assert "analysis_id" not in result
+    root = Path(result["package"])
+    report = json.loads((root / "evidence_response.json").read_text(encoding="utf-8"))
+    assert report["items"][0]["metadata"]["frame"]["decoded_source_ms"] == 1100
+    assert report["items"][3]["metadata"]["audio_stream_index"] == 2
+    with Image.open(root / "still.jpg") as frame:
+        assert np.asarray(frame).std() > 10
+    with Image.open(root / "sheet.jpg") as sheet:
+        assert sheet.size == (600, 130)
+    stamps = json.loads((root / "sheet-index.json").read_text(encoding="utf-8"))
+    assert [row["decoded_source_ms"] for row in stamps] == [1100, 1600, 2100]
+    for name in ("sound.m4a", "motion.mp4"):
+        pcm = tmp_path / "decoded.f32"
+        ffmpeg(["-i", root / name, "-map", "0:a:0", "-ac", "1", "-f", "f32le", pcm])
+        assert np.std(np.fromfile(pcm, dtype="<f4")) > .05
+    assert len(probe(root / "motion.mp4")["streams"]) == 2
+    levels = json.loads((root / "levels.json").read_text(encoding="utf-8"))
+    assert 1050 == levels[0]["start_ms"] < levels[-1]["end_ms"] == 2200
+    assert file_hash(source) == before
+    assert not list((project.root / "cache" / "analysis" / "manifests").glob("*.json"))
+    retry = cli(project, "evidence", local_request(project, tmp_path, "retry", items), "--allow-media")
+    assert retry["cache"]["frames"] == {"hits": 4, "misses": 0}
+    assert retry["cache"]["local"] == {"hits": 2, "misses": 0}
+
+
+@pytest.mark.skipif(not os.environ.get("CUTONAUT_TEST_SPEECH") or not os.environ.get("CUTONAUT_ASR_MODEL"),
+                    reason="requires local synthetic speech and Faster Whisper weights")
+def test_local_transcript_before_global_analysis(tmp_path):
+    speech = Path(os.environ["CUTONAUT_TEST_SPEECH"])
+    project = Project.init(tmp_path / "speech-project")
+    entry = project.register(speech, media_id="speech")
+    end = entry["metadata"]["duration_ms"]
+    item = {"source_id": "speech", "type": "word_transcript", "id": "words",
+            "stream_index": 0, "start_ms": 250, "end_ms": end}
+    options = ("--model", os.environ["CUTONAUT_ASR_MODEL"], "--device", "cpu", "--language", "en")
+    out = cli(project, "evidence", local_request(project, tmp_path, "speech", [item]), *options)
+    assert out["items"][0]["status"] == "ready"
+    rows = json.loads((Path(out["package"]) / "words.json").read_text(encoding="utf-8"))
+    assert sum(len(row["words"]) for row in rows) > 5
+    assert all(250 <= word["start_ms"] <= word["end_ms"] <= end for row in rows for word in row["words"])
+    retry = cli(project, "evidence", local_request(project, tmp_path, "speech_repeat", [item]), *options)
+    assert retry["cache"]["asr"] == {"hits": 1, "misses": 0}

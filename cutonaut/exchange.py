@@ -5,10 +5,12 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 
-from .analysis import rows_for
+from .analysis import rows_for, scenes
 from .analysis_cache import Checkpoints
 from .common import CutonautError, atomic_text, identifier, publication, stable_json, timestamp, write_json
 from .contracts import capabilities, edit_version, validate_doc
+from .local_evidence import (MAX_LOCAL_BATCH_MS, MAX_LOCAL_FRAMES, MAX_LOCAL_MS, LocalASR,
+                             frame_artifacts, local_audio_metrics)
 from .media import ffmpeg, hardware, media_input, seconds
 from .project import stream_of
 from .timeline import require
@@ -87,27 +89,49 @@ def export_package(project, analysis_id, version):
             "total_bytes": sum(file.stat().st_size for file in root.rglob("*") if file.is_file())}
 
 
-def evidence_item(project, state, item, root, allow_media, cache):
+def evidence_item(project, state, item, root, allow_media, cache, asr):
     key, source = identifier(item["id"]), item["source_id"]
     start, end = item["start_ms"], item["end_ms"]
     entry = project.resource(source, ("source",))
-    selected = state.get("audio_streams", {}).get(source, entry["audio_streams"])
-    require(state["fingerprints"].get(source) == entry["fingerprint"], "ANALYSIS_SOURCE", "Source not in this revision")
+    selected = entry["audio_streams"]
+    if state is not None:
+        selected = state.get("audio_streams", {}).get(source, selected)
+        require(state["fingerprints"].get(source) == entry["fingerprint"], "ANALYSIS_SOURCE",
+                "Source not in this revision")
     require(start < end <= entry["metadata"]["duration_ms"], "EVIDENCE_RANGE", "Evidence range exceeds source duration")
     kind, stream = item["type"], item.get("stream_index")
     result = {"id": key, "source_id": source, "start_ms": start, "end_ms": end, "time_space": "SOURCE",
               "status": "ready", "files": [], "warnings": []}
+    if state is None and kind != "contact_sheet":
+        require(end - start <= MAX_LOCAL_MS, "EVIDENCE_LIMIT", "Local intervals cover at most 60 seconds")
     if kind in {"word_transcript", "event_list", "audio_metrics"}:
+        metadata = {"selection": "intersecting_half_open_intervals"}
         if stream is not None:
             stream_of(entry, "audio", stream)
-            if stream not in selected:
+            if state is not None and stream not in selected:
                 return {**result, "status": "refused", "warnings": ["Stream was not selected for analysis"]}
-        if kind == "word_transcript" and state["features"]["transcript"]["status"] != "ready":
+        if state is not None and kind == "word_transcript" and state["features"]["transcript"]["status"] != "ready":
             return {**result, "status": "refused", "warnings": ["Transcript is unavailable in this analysis revision"]}
         require(end - start <= 900000, "EVIDENCE_LIMIT", "Text evidence covers at most 15 minutes per item")
         filename = f"{key}.json"
-        write_json(root / filename, list(rows_for(project, state, source, kind, start, end, stream)))
-        result.update(files=[filename], metadata={"selection": "intersecting_half_open_intervals"})
+        if state is not None:
+            rows = list(rows_for(project, state, source, kind, start, end, stream))
+        elif kind == "word_transcript":
+            rows, backend = asr.rows(entry, stream, start, end)
+            metadata.update(asr=backend, word_times="estimated")
+        elif kind == "audio_metrics":
+            rows = local_audio_metrics(cache, entry, stream, start, end)
+        else:
+            video = next((row for row in entry["metadata"]["streams"] if row["kind"] == "video"), None)
+            rows = []
+            if video:
+                index = video["stream_index"]
+                _, changes = cache.json("visual", ["scenes-4fps-035-v1", entry["fingerprint"], start, end, index],
+                                        lambda: scenes(entry, index, start, end))
+                rows = [{"type": "scene_change", "timestamp_ms": stamp, "detector": "ffmpeg_scene_4fps_0.35"}
+                        for stamp in changes if start <= stamp < end]
+        write_json(root / filename, rows)
+        result.update(files=[filename], metadata=metadata)
         if kind == "audio_metrics":
             from .audio import loudness
             try:
@@ -122,28 +146,9 @@ def evidence_item(project, state, item, root, allow_media, cache):
         return result
     if not allow_media:
         return {**result, "status": "refused", "warnings": ["Local media extraction requires --allow-media"]}
-    if kind == "contact_sheet":
-        video_index = stream_of(entry, "video")["stream_index"]
-        step = item["step_ms"]
-        stamps = list(range(start, end, step))
-        require(len(stamps) <= 60, "EVIDENCE_LIMIT", "Contact sheet cannot contain more than 60 frames")
-        filename = f"{key}.jpg"
-        cols = min(5, len(stamps))
-        rows = (len(stamps) + cols - 1) // cols
-        fps = f"1000/{step}"
-        duration = seconds(end-start)
-        def extract(path):
-            ffmpeg([*media_input(entry["path"], start), "-map", f"0:{video_index}", "-an", "-vf",
-                    f"trim=duration={duration},setpts=PTS-STARTPTS,fps={fps}:start_time=0:eof_action=pass,"
-                    f"scale=200:130:force_original_aspect_ratio=decrease,pad=200:130:(ow-iw)/2:(oh-ih)/2,"
-                    f"tile={cols}x{rows}", "-frames:v", "1", "-threads", "1", "-update", "1", path])
-            require(path.is_file(), "EVIDENCE_EMPTY", "No decoded frame in requested interval")
-
-        cache.image(["contact-sheet-v1", entry["fingerprint"], video_index, start, end, step],
-                    root / filename, extract)
-        index = f"{key}-index.json"
-        write_json(root / index, [{"cell": i, "requested_source_ms": stamp} for i, stamp in enumerate(stamps)])
-        return {**result, "files": [filename, index], "metadata": {"timing": "nominal sampling, see index"}}
+    if kind in {"frame", "contact_sheet"}:
+        files, metadata = frame_artifacts(cache, entry, item, root, f"{key}.jpg")
+        return {**result, "files": files, "metadata": metadata}
     require(end - start <= 60000, "EVIDENCE_LIMIT", "Excerpt cannot exceed 60 seconds")
     args = media_input(entry["path"], start)
     if kind == "audio_excerpt":
@@ -152,19 +157,34 @@ def evidence_item(project, state, item, root, allow_media, cache):
         args += ["-map", f"0:{stream}", "-vn", "-af", "aresample=48000:async=1:first_pts=0,apad",
                  "-c:a", "aac", "-b:a", "96k"]
     else:
-        stream_of(entry, "video")
+        video_index = stream_of(entry, "video")["stream_index"]
+        audio_index = stream if stream is not None else (selected[0] if selected else None)
+        if audio_index is not None:
+            stream_of(entry, "audio", audio_index)
         filename = f"{key}.mp4"
         height = 720 if item.get("preset") == "review_720p" else 360
-        args += ["-map", "0:v:0", *(["-map", f"0:{selected[0]}"] if selected else []), "-vf",
+        args += ["-map", f"0:{video_index}", *(["-map", f"0:{audio_index}"] if audio_index is not None else []), "-vf",
                  f"scale=-2:{height}", "-c:v", "libx264", "-threads", "2", "-crf", "28", "-c:a", "aac"]
     ffmpeg([*args, "-t", seconds(end - start), root / filename])
-    return {**result, "files": [filename], "metadata": {"source_range_ms": [start, end]}}
+    return {**result, "files": [filename], "metadata": {"source_range_ms": [start, end],
+                                                       "audio_stream_index": stream if kind == "audio_excerpt"
+                                                       else audio_index}}
 
 
-def evidence(project, request, allow_media=False, *, refresh=()):
+def evidence(project, request, allow_media=False, *, refresh=(), model=None, device="auto",
+             language=None, allow_cpu_fallback=False):
     cache = Checkpoints(project, refresh)
     validate_doc(request, "evidence_request")
-    state = project.bind(request)
+    require(request["project_id"] == project.id, "WRONG_PROJECT", f"Expected project_id {project.id}")
+    state = project.analysis(request["analysis_id"]) if "analysis_id" in request else None
+    if state is None:
+        duration = sum(max(0, item["end_ms"] - item["start_ms"]) for item in request["items"]
+                       if item["type"] not in {"frame", "contact_sheet"})
+        require(duration <= MAX_LOCAL_BATCH_MS, "EVIDENCE_LIMIT", "Local batch covers at most 300 seconds")
+    frames = sum(1 if item["type"] == "frame" else len(range(item["start_ms"], item["end_ms"], item["step_ms"]))
+                 for item in request["items"] if item["type"] in {"frame", "contact_sheet"})
+    require(state is not None or frames <= MAX_LOCAL_FRAMES, "EVIDENCE_LIMIT",
+            "Local batch cannot contain more than 120 requested frames")
     request_id = identifier(request["request_id"])
     ids = [identifier(item["id"]).casefold() for item in request["items"]]
     require(len(set(ids)) == len(ids), "DUPLICATE_ID", "Evidence item IDs must be unique")
@@ -174,6 +194,8 @@ def evidence(project, request, allow_media=False, *, refresh=()):
         base.mkdir(exist_ok=True)
     require(not root.exists(), "OUTPUT_EXISTS", "Use a fresh request_id for each evidence request", "/request_id")
     with ExitStack() as cleanup:
+        asr = LocalASR(cache, model, device, language, allow_cpu_fallback)
+        cleanup.callback(asr.close)
         with publication(root, "create staging directory for"):
             if os.name == "nt":
                 # A normally created sibling directory inherits the bundle's ACL.
@@ -187,7 +209,7 @@ def evidence(project, request, allow_media=False, *, refresh=()):
         results, size = [], 0
         for item in request["items"]:
             try:
-                result = evidence_item(project, state, item, stage, allow_media, cache)
+                result = evidence_item(project, state, item, stage, allow_media, cache, asr)
                 size += sum((stage / file).stat().st_size for file in result["files"])
                 require(size <= 128 * 1024**2, "EVIDENCE_LIMIT", "Evidence response exceeds 128 MiB")
             except CutonautError as error:
@@ -199,7 +221,8 @@ def evidence(project, request, allow_media=False, *, refresh=()):
         for file in stage.iterdir():
             if file.name not in known:
                 file.unlink()
-        response = {key: request[key] for key in ("protocol_version", "project_id", "analysis_id", "request_id")}
+        response = {key: request[key] for key in ("protocol_version", "project_id", "analysis_id", "request_id")
+                    if key in request}
         response.update(kind="evidence_response", items=results)
         validate_doc(response, "evidence_response")
         project.assert_stable()

@@ -1,0 +1,10 @@
+{
+  "kind": "evidence_request",
+  "protocol_version": "1.2",
+  "project_id": "PROJECT_ID",
+  "request_id": "local_review",
+  "items": [
+    {"id": "frame", "type": "frame", "source_id": "SOURCE_ID", "start_ms": 1000, "end_ms": 2000},
+    {"id": "sound", "type": "audio_metrics", "source_id": "SOURCE_ID", "stream_index": 1, "start_ms": 1000, "end_ms": 4000}
+  ]
+}

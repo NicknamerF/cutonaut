@@ -311,6 +311,11 @@ def read_checkpoint(root, name):
     return data
 
 
+def bind_transcript(rows, source, stream):
+    return [{**row, "source_id": source, "segment_id": "seg_" + digest(
+        [source, stream, row["start_ms"], row["end_ms"], row["text"]])[:18]} for row in rows]
+
+
 def checkpoint_rows(root, part, source, kind, stream):
     if "metrics" in part:  # Existing analysis revisions remain readable.
         name = part["words"] if kind == "word_transcript" else part["metrics"]
@@ -326,9 +331,7 @@ def checkpoint_rows(root, part, source, kind, stream):
         name = part["transcripts"].get(str(stream))
         if not name:
             return []
-        rows = read_checkpoint(root, name)["rows"]
-        return [{**row, "source_id": source, "segment_id": "seg_" + digest(
-            [source, stream, row["start_ms"], row["end_ms"], row["text"]])[:18]} for row in rows]
+        return bind_transcript(read_checkpoint(root, name)["rows"], source, stream)
     if kind == "audio_metrics":
         name = part["audio"].get(str(stream))
         return read_checkpoint(root, name) if name else []
