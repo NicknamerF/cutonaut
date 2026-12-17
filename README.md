@@ -178,3 +178,7 @@ Follow the [development guidelines](AGENTS.md). Update both README files togethe
 Cutonaut is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).
 
 The engine's license does not by itself apply to your source footage or rendered edits. Any rights and obligations attached to material used in an edit continue to apply. See the [third-party license audit](docs/THIRD_PARTY_LICENSES.md) for dependency terms and redistribution findings.
+
+### Audio stream survey
+
+Run `cutonaut survey-audio SOURCE_ID --json` after import to compare up to five samples of at most five seconds per audio stream. Open `survey_file` for levels, silence, sampled PCM matches and recommendations. Add `--model DIR --device cpu` for optional speech examples using local weights. Audition candidates before setting `analyze --stream INDEX` and selecting tracks for the final mix.

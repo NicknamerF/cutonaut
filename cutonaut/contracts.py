@@ -437,6 +437,8 @@ def capabilities(machine, project=None):
             "video_effects": list(BASIC_VIDEO),
             "audio_effects": [fx for fx in LEGACY_AUDIO if fx != "denoise" or "afftdn" in filters],
             "overlays": ["caption", "image_overlay"], "audio_bed": True,
+            "audio_survey": {"command": "survey-audio", "samples_per_stream": 5, "max_sample_ms": 5000,
+                             "optional_local_asr": True, "advisory_only": True},
             "transitions": ["cut", "crossfade"], "evidence": list(EVIDENCE),
             "master_normalization": ["off", "two_pass"] if "loudnorm" in filters else [],
             "composition": {"video_items": ["video", "image", "solid", "text"], "audio_items": ["audio", "tone"],

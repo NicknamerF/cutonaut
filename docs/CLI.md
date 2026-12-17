@@ -78,3 +78,7 @@ cutonaut capabilities --fields features.composition.video_effects --json
 Для `analyze` уточняйте бэкенд флагом `--device auto|cpu|cuda` и разрешайте
 переход на CPU при неудачной пробе в режиме auto через `--allow-cpu-fallback`.
 Смотрите `features.transcript.devices` в компактном ответе и манифесте.
+
+### Audio survey
+
+`survey-audio SOURCE_ID [--model DIR] [--device auto|cuda|cpu] [--language CODE] [--allow-cpu-fallback]` samples all registered audio streams across the source. It reports mono RMS and peaks in dBFS and the fraction below −50 dBFS. An exact mono match in sampled intervals is a duplicate candidate. Speech examples require explicit local weights. Review the report and choose streams independently for ASR and the mix.

@@ -82,3 +82,9 @@ Cutonaut работает как локальное Windows CLI. Доступн�
 - После подключения локальной cuBLAS проверка и анализ той же речи прошли на CUDA. Компактный ответ и манифест указали фактический бэкенд. GPU-анализ пересчитал CPU-транскрипт и на следующем запуске переиспользовал GPU-чекпоинт. Рендер с запретом CPU fallback записал `h264_nvenc` в отчёт. Из MP4 декодированы тестовый кадр и звуковая дорожка.
 - `.venv/Scripts/python -m pytest -q` с локальными весами tiny и синтетической английской речью на CUDA: 40 passed, 2 subtests passed. Кеш pytest направлен в доступный каталог `.deps`.
 - Содержимое пересобранного wheel проверено. В него входят skill и код подготовки ASR, DLL и веса поставляются отдельно. Сетевые загрузки модели или NVIDIA wheel, другие модели, многочасовая нагрузка и платформы кроме Windows не проверялись. При сбое после успешной пробы запуск прекращается с сохранением завершённых чекпоинтов. Старые ASR-чекпоинты, записанные с ключом `auto`, остаются доступны существующим манифестам. Новый анализ выбирает ключ фактического бэкенда.
+
+### Task 5 · preliminary audio survey
+
+Five distributed intervals per stream, at most 25 decoded seconds per stream. RMS/peak and threshold silence use 16 kHz mono. Duplicate hints compare sampled mono PCM and can miss duplicates with altered gain, alignment or coding. Local ASR examples are optional and sampled results provide incomplete evidence. No new dependencies.
+
+Verification on Windows/FFmpeg 7.1 with the project virtual environment. `python -m pytest -q` passed (40 passed, 1 optional ASR test skipped, 2 subtests passed). The new CLI test derives metrics from an MKV with silence and two tone streams. A separate CPU Faster Whisper tiny run on a nine-second MKV with silence and two copies of local synthetic speech found ASR text and the duplicate match on the two speech streams. Pytest reported an existing workspace cache write warning.

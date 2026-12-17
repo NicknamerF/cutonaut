@@ -103,6 +103,12 @@ def parser(machine_mode=False):
     task.add_argument("--prompt", help="local vocabulary hint passed to ASR")
     task.add_argument("--skip-asr", action="store_true", help="measure audio and scenes without ASR")
     task.add_argument("--require-asr", action="store_true", help="fail if a local ASR engine and model cannot be used")
+    survey = command("survey-audio", "Sample every audio stream of a registered source.")
+    survey.add_argument("source_id")
+    survey.add_argument("--model", type=Path)
+    survey.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
+    survey.add_argument("--language")
+    survey.add_argument("--allow-cpu-fallback", action="store_true")
     export = command("export", "Write a path-free editor package with manifest, review parts and current schema.")
     export.add_argument("analysis_id", nargs="?", help="defaults to most recently saved analysis")
     export.add_argument("--protocol", choices=VERSIONS, default="1.1")
@@ -264,6 +270,10 @@ def execute(args):
             if path.suffix.lower() == ".json":
                 return read_json(path, 64 * 1024**2)
             return summarize(probe(path))
+        if name == "survey-audio":
+            from .survey import survey_audio
+            return survey_audio(project, args.source_id, model=args.model, device=args.device,
+                                language=args.language, allow_cpu_fallback=args.allow_cpu_fallback)
         if name == "analyze":
             from .analysis import analyze
             paths = args.input
