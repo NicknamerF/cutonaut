@@ -391,6 +391,79 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(fail["errors"][0]["code"], "UNSUPPORTED_OPERATION")
         self.assertIn("suggested_fix", fail["errors"][0])
 
+    def test_publication_error_and_cleanup(self):
+        plan = self.store(self.plan("publish_blocked", "1.2", composition={
+            "duration_ms": 1000, "video_tracks": [], "audio_tracks": []}))
+        dest = self.project / "output" / "blocked.mp4"
+        dest.mkdir()
+        marker = dest / "keep.txt"
+        marker.write_text("existing destination", encoding="utf-8")
+        failed = self.call("render", plan, "--encoder", "cpu", "--output", dest, "--overwrite", status=3)
+        self.assertEqual(failed["errors"][0]["code"], "OUTPUT_PUBLICATION")
+        self.assertIn(dest.name, failed["errors"][0]["message"])
+        self.assertEqual(marker.read_text(encoding="utf-8"), "existing destination")
+        self.assertFalse(list(dest.parent.glob(".cutonaut-*")))
+        report_path, = dest.parent.glob("blocked.*.report.json")
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(report["diagnostics"][-1]["code"], "OUTPUT_PUBLICATION")
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows ACLs")
+    def test_windows_publication_inherits_destination_acl(self):
+        plan = self.store(self.plan("publish_acl", "1.2", composition={
+            "duration_ms": 1000, "video_tracks": [], "audio_tracks": [],
+            "audio_buses": [{"bus_id": "music"}]}, delivery={
+                "chapters": [{"start_ms": 0, "title": "Start"}],
+                "stems": [{"artifact_id": "stem", "bus_ids": ["music"], "format": "wav"}],
+                "stills": [{"artifact_id": "still", "timestamp_ms": 0, "format": "png"}]}))
+        users = "*S-1-5-32-545"
+
+        def icacls(*args):
+            subprocess.run(["icacls", *map(str, args)], check=True, capture_output=True)
+
+        def acl(path):
+            dump = self.project / "acl.txt"
+            icacls(path, "/save", dump)
+            return dump.read_text(encoding="utf-16-le").splitlines()[1]
+
+        for shared, command in [(True, "render"), (False, "preview")]:
+            with self.subTest(command=command):
+                dest = self.project / "output" / command
+                dest.mkdir()
+                icacls(dest, "/inheritance:d")
+                icacls(dest, "/remove", users)
+                if shared:
+                    icacls(dest, "/grant", users + ":(OI)(NP)(RX)")
+                reference = dest / "reference"
+                reference.touch()
+                expected = acl(reference)
+                self.assertEqual(";;;BU)" in expected or ";;;S-1-5-32-545)" in expected, shared)
+                out = self.call(command, plan, "--encoder", "cpu", "--output", dest / "published.mp4")
+                for path in [Path(out["report_file"]),
+                             *(dest / row["file"] for row in out["report"]["artifacts"])]:
+                    self.assertEqual(acl(path), expected, str(path))
+                self.assertEqual(pixel(out["output"], .2), (0, 0, 0))
+                self.assertFalse(list(dest.glob(".cutonaut-*")))
+
+        base = self.project / "export" / "evidence"
+        base.mkdir(exist_ok=True)
+        icacls(base, "/grant", users + ":(OI)(CI)(RX)")
+        reference = base / "reference"
+        reference.mkdir()
+        sample = reference / "reference.m4a"
+        sample.touch()
+        request = {"kind": "evidence_request", "protocol_version": "1.1", "project_id": "demo",
+                   "analysis_id": self.analysis, "request_id": "acl_evidence", "items": [
+                       {"id": "sample", "type": "audio_excerpt", "source_id": "source", "stream_index": 1,
+                        "start_ms": 1000, "end_ms": 1500}]}
+        result = self.call("evidence", self.store(request), "--allow-media")
+        bundle = Path(result["package"])
+        audio = bundle / "sample.m4a"
+        self.assertEqual(acl(bundle), acl(reference))
+        self.assertEqual(acl(audio), acl(sample))
+        self.assertEqual(acl(bundle / "evidence_response.json"), acl(sample))
+        self.assertAlmostEqual(dominant(waveform(audio, .1, .2)), 440, delta=5)
+
     def test_export_and_evidence(self):
         bundle = self.call("export")
         self.assertNotIn(str(self.source), json.dumps(bundle["manifest"]))

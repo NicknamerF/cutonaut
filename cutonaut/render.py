@@ -1,12 +1,14 @@
+import os
 import shutil
 import tempfile
 import time
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 
 from . import __version__
 from .audio import loudness, master_filter, mix_audio, pcm_input
-from .common import CrabError, atomic_text, file_hash, notice, timestamp, write_json
+from .common import CrabError, atomic_text, file_hash, notice, publication, timestamp, write_json
 from .media import ffmpeg, hardware, media_input, probe, seconds
 from .timeline import require
 from .video import even, render_video
@@ -38,13 +40,13 @@ def quality_check(path, tl, frames):
     return duration, video, audio
 
 
-def delivery(tl, staged, root, work):
+def delivery(tl, staged, stage_file, work):
     spec = tl.plan.get("delivery", {})
     artifacts = []
     prefix = "delivery-"
     if "chapters" in spec:
         filename = prefix + "chapters.txt"
-        atomic_text(root / filename, "\n".join(timestamp(row["start_ms"]) + " " + row["title"].replace("\n", " ")
+        atomic_text(stage_file(filename), "\n".join(timestamp(row["start_ms"]) + " " + row["title"].replace("\n", " ")
                                                 for row in spec["chapters"]) + "\n")
         artifacts.append({"kind": "chapters", "file": filename})
     text = {item.id: item for track in tl.video for item in track.items if item.type == "text"}
@@ -62,7 +64,7 @@ def delivery(tl, staged, root, work):
             if fmt == "vtt":
                 value = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             lines.extend([value, ""])
-        atomic_text(root / filename, "\n".join(lines) + "\n")
+        atomic_text(stage_file(filename), "\n".join(lines) + "\n")
         artifacts.append({"kind": "subtitles", "file": filename})
     for row in spec.get("stills", []):
         filename = f"{prefix}{row['artifact_id']}.{row['format']}"
@@ -72,14 +74,14 @@ def delivery(tl, staged, root, work):
         frame = min(frame, tl.frame(tl.duration) - 1)
         # Seek slightly before the selected frame to avoid rounding to its successor.
         seek = max(0, tl.frame_time(frame) - .01)
-        path = root / filename
+        path = stage_file(filename)
         ffmpeg([*media_input(staged, seek), "-map", "0:v:0", "-frames:v", "1",
                 "-threads", "1", "-update", "1", path])
         artifacts.append({"kind": "still", "file": filename, "actual_timestamp_ms": round(tl.frame_time(frame))})
     for row in spec.get("stems", []):
         name = row["artifact_id"]
         filename = f"{prefix}{name}.wav"
-        ffmpeg([*pcm_input(work / f"stem-{name}.f32", tl), "-c:a", "pcm_f32le", root / filename])
+        ffmpeg([*pcm_input(work / f"stem-{name}.f32", tl), "-c:a", "pcm_f32le", stage_file(filename)])
         artifacts.append({"kind": "stem", "file": filename, "bus_ids": row["bus_ids"],
                           "format": "pcm_f32le", "mix_phase": "post_bus_pre_master"})
     return artifacts
@@ -92,7 +94,8 @@ def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=Non
     output = project.safe_output(output or project.root / "output" / f"{stem}-{suffix}.mp4")
     require(output.suffix.lower() == ".mp4", "OUTPUT_FORMAT", "Output filename must end in .mp4")
     require(overwrite or not output.exists(), "OUTPUT_EXISTS", f"Use a new output path or --overwrite: {output}")
-    output.parent.mkdir(parents=True, exist_ok=True)
+    with publication(output, "create destination directory for"):
+        output.parent.mkdir(parents=True, exist_ok=True)
     report_path = project.safe_output(output.with_name(output.stem + ".report.json"))
     require(overwrite or not report_path.exists(), "OUTPUT_EXISTS", f"Render report already exists: {report_path}")
     if preview:
@@ -119,12 +122,31 @@ def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=Non
     report = report_base(tl)
     report["profile"] = {**tl.output, "is_preview": preview, "output_start_frame": lo,
                          "output_end_frame": hi, "range_start_ms": float(tl.frame_time(lo))}
-    partial = None
     phase = {}
     try:
-        with project.workspace() as folder, tempfile.TemporaryDirectory(prefix=".cutonaut-", dir=output.parent) as temp:
-            work, stage = Path(folder), Path(temp)
-            partial = stage / "render.mp4"
+        with project.workspace() as folder, ExitStack() as cleanup:
+            work = Path(folder)
+            staged = {}
+            with publication(output, "create staging directory for"):
+                if os.name != "nt":
+                    stage = Path(cleanup.enter_context(
+                        tempfile.TemporaryDirectory(prefix=".cutonaut-", dir=output.parent)))
+
+            def stage_file(filename):
+                if os.name == "nt":
+                    # Create as a sibling so Windows applies the destination's file ACL.
+                    with publication(output, f"stage {filename} for"):
+                        fd, name = tempfile.mkstemp(prefix=".cutonaut-", suffix=Path(filename).suffix,
+                                                    dir=output.parent)
+                        path = Path(name)
+                        cleanup.callback(path.unlink, missing_ok=True)
+                        os.close(fd)
+                else:
+                    path = stage / filename
+                staged[filename] = path
+                return path
+
+            partial = stage_file("render.mp4")
             begin = time.monotonic()
             concat, codec, video_cache = render_video(tl, project, work, lo, hi, encoder)
             phase["video_s"] = round(time.monotonic() - begin, 3)
@@ -183,23 +205,24 @@ def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=Non
             report["profile"].update(frames=int(video["nb_frames"]), audio_start_seconds=audio.get("start_time"))
             phase["master_and_qc_s"] = round(time.monotonic() - begin, 3)
             begin = time.monotonic()
-            artifacts = [] if preview else delivery(tl, partial, stage, work)
+            artifacts = [] if preview else delivery(tl, partial, stage_file, work)
             replacements = []
             for artifact in artifacts:
                 filename = artifact["file"]
                 target_file = project.safe_output(output.with_name(output.stem + "-" + filename))
                 require(overwrite or not target_file.exists(), "OUTPUT_EXISTS", f"Delivery artifact exists: {target_file}")
                 artifact["file"] = target_file.name
-                replacements.append((stage / filename, target_file))
+                replacements.append((staged[filename], target_file))
             report["artifacts"] = [{"kind": "video", "file": output.name}, *artifacts]
             report["status"] = "warning" if tl.warnings else "success"
             phase["delivery_s"] = round(time.monotonic() - begin, 3)
             report["timings"] = {**phase, "elapsed_s": round(time.monotonic() - started, 3)}
             project.assert_stable()
-            for source, target in replacements:
-                source.replace(target)
-            partial.replace(output)
-            write_json(report_path, report)
+            for source, target in [*replacements, (partial, output)]:
+                with publication(target, "publish"):
+                    source.replace(target)
+            with publication(report_path, "publish"):
+                write_json(report_path, report)
     except (CrabError, OSError, KeyboardInterrupt) as error:
         report["status"] = "cancelled" if isinstance(error, KeyboardInterrupt) else "failed"
         report["output_duration_ms"] = None

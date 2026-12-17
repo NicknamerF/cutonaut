@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -16,6 +17,17 @@ class CrabError(Exception):
 
     def diagnostic(self):
         return {"severity": "error", "code": self.code, "path": self.path, "message": str(self)}
+
+
+@contextmanager
+def publication(target, action):
+    try:
+        yield
+    except OSError as error:
+        # Keep the OS error code and reason, without exposing temporary paths.
+        code = getattr(error, "winerror", None) or error.errno
+        detail = f"{error.strerror or str(error)} (OS error {code})" if code else str(error)
+        raise CrabError("OUTPUT_PUBLICATION", f"Cannot {action} {target.name}: {detail}", exit_code=3) from error
 
 
 def notice(message):

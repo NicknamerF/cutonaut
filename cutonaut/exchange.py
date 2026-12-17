@@ -1,8 +1,12 @@
+import os
+import shutil
 import tempfile
+import uuid
+from contextlib import ExitStack
 from pathlib import Path
 
 from .analysis import rows_for
-from .common import CrabError, atomic_text, identifier, stable_json, timestamp, write_json
+from .common import CrabError, atomic_text, identifier, publication, stable_json, timestamp, write_json
 from .contracts import capabilities, edit_version, validate_doc
 from .media import ffmpeg, hardware, media_input, seconds
 from .project import stream_of
@@ -157,12 +161,21 @@ def evidence(project, request, allow_media=False):
     ids = [identifier(item["id"]).casefold() for item in request["items"]]
     require(len(set(ids)) == len(ids), "DUPLICATE_ID", "Evidence item IDs must be unique")
     base = project.root / "export" / "evidence"
-    base.mkdir(exist_ok=True)
     root = base / request_id
+    with publication(root, "create destination directory for"):
+        base.mkdir(exist_ok=True)
     require(not root.exists(), "OUTPUT_EXISTS", "Use a fresh request_id for each evidence request", "/request_id")
-    with tempfile.TemporaryDirectory(prefix=".evidence-", dir=base) as folder:
-        stage = Path(folder) / "bundle"
-        stage.mkdir()
+    with ExitStack() as cleanup:
+        with publication(root, "create staging directory for"):
+            if os.name == "nt":
+                # A normally created sibling directory inherits the bundle's ACL.
+                stage = base / f".evidence-{uuid.uuid4().hex}"
+                stage.mkdir()
+                cleanup.callback(shutil.rmtree, stage, ignore_errors=True)
+            else:
+                folder = cleanup.enter_context(tempfile.TemporaryDirectory(prefix=".evidence-", dir=base))
+                stage = Path(folder) / "bundle"
+                stage.mkdir()
         results, size = [], 0
         for item in request["items"]:
             try:
@@ -182,6 +195,7 @@ def evidence(project, request, allow_media=False):
         response.update(kind="evidence_response", items=results)
         validate_doc(response, "evidence_response")
         project.assert_stable()
-        write_json(stage / "evidence_response.json", response)
-        stage.rename(root)
+        with publication(root, "publish evidence bundle"):
+            write_json(stage / "evidence_response.json", response)
+            stage.rename(root)
     return {"package": str(root), "response": response}

@@ -73,6 +73,8 @@ For your own footage, follow the cycle below. Save the agent's response as `edit
 
 Choose preview bounds within the edited duration or omit them to preview the entire cut. `analyze --require-asr` fails if local weights or dependencies are missing. Without that flag, analysis can continue with audio and scene measurements and report transcription status. Use `analyze --skip-asr` to explicitly skip recognition.
 
+On Windows, new render and preview files, delivery sidecars, and evidence bundles inherit permissions from their destination. Each render file is published by an atomic rename. The evidence bundle is renamed as a directory. With `--json`, destination creation and publication failures use the `OUTPUT_PUBLICATION` diagnostic. A render can leave files that were already published before a later file failed.
+
 ## AI Agent Integration
 
 With terminal access, an agent can run the CLI directly and read JSON results or errors from stdout. In a manual handoff, send the agent the directory returned by `export` and save its reply as an edit plan. An external service receives the files you share with it. Review exported transcripts and evidence before sharing them.
