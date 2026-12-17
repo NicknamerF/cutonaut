@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import shutil
+import site
 import subprocess
 import sysconfig
 from fractions import Fraction
@@ -145,24 +146,49 @@ def summarize(raw, still=False):
             "start_seconds": str(start), "format": info.get("format_name"), "streams": result}
 
 
+CUDA_DLLS = ("cublas64_12.dll", "cublasLt64_12.dll", "cudnn64_9.dll")
+
+
+def cuda_dll_dirs():
+    configured = os.environ.get("CUTONAUT_CUDA_DLL_DIRS", os.environ.get("CRABCUT_CUDA_DLL_DIRS", ""))
+    explicit = [Path(path).resolve() for path in configured.split(os.pathsep) if path]
+    sites = [sysconfig.get_path("purelib")]
+    if site.ENABLE_USER_SITE:
+        sites.append(site.getusersitepackages())
+    local = [Path(base) / "nvidia" / key / "bin" for base in sites
+             for key in ("cudnn", "cublas", "cuda_nvrtc")]
+    return list(dict.fromkeys([*explicit, *local]))
+
+
+def cuda_dll_inventory():
+    if os.name != "nt":
+        return None
+    folders = cuda_dll_dirs()
+    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    search = [*folders, system, *(Path(p) for p in os.get_exec_path() if p)]
+    libraries = {dll: next((str(path / dll) for path in search if (path / dll).is_file()), None)
+                 for dll in CUDA_DLLS}
+    return {"directories": [str(path) for path in folders], "libraries": libraries,
+            "missing": [dll for dll, path in libraries.items() if path is None]}
+
+
 @functools.lru_cache(maxsize=1)
 def configure_cuda_dlls():
     if os.name != "nt":
         return ()
     import ctypes
 
-    configured = os.environ.get("CUTONAUT_CUDA_DLL_DIRS", os.environ.get("CRABCUT_CUDA_DLL_DIRS", ""))
-    explicit = [Path(path).resolve() for path in configured.split(os.pathsep) if path]
-    vendor = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
-    local = [vendor / key / "bin" for key in ("cudnn", "cublas", "cuda_nvrtc")]
-    folders = list(dict.fromkeys(folder for folder in [*explicit, *local] if folder.is_dir()))
-    if not folders:
-        return ()
+    inventory = cuda_dll_inventory()
+    if inventory["missing"]:
+        raise RuntimeError("Missing CUDA libraries: " + ", ".join(inventory["missing"]))
+    folders = [folder for folder in cuda_dll_dirs() if folder.is_dir()]
     handles = [os.add_dll_directory(str(folder)) for folder in folders]
     os.environ["PATH"] = os.pathsep.join([*map(str, folders), os.environ.get("PATH", "")])
-    dispatcher = next((folder / "cudnn64_9.dll" for folder in folders if (folder / "cudnn64_9.dll").is_file()), None)
-    if dispatcher:
-        handles.append(ctypes.WinDLL(str(dispatcher)))
+    for dll, path in inventory["libraries"].items():
+        try:
+            handles.append(ctypes.WinDLL(path))
+        except OSError as error:
+            raise OSError(f"Cannot load {dll} from {path}: {error}") from error
     return tuple(handles)
 
 
@@ -196,7 +222,6 @@ def hardware():
                 result["gpus"].append({"name": name, "memory_mib": int(memory), "driver": driver})
     if result["asr_installed"]:
         try:
-            configure_cuda_dlls()
             import ctranslate2
             result["cuda_devices"] = ctranslate2.get_cuda_device_count()
             if result["cuda_devices"]:

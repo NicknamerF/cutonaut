@@ -7,7 +7,8 @@
 | `guide` | Встроенное руководство для агента. Markdown по умолчанию, поле `guide` с `--json` |
 | `schema [KIND]` | Список видов документов или полная JSON Schema из установленного пакета |
 | `examples [NAME]` | Список примеров или полный шаблон CEP из установленного пакета |
-| `doctor` | Фактические пробы FFmpeg, FFprobe, NVENC, libx264 и CTranslate2 |
+| `doctor [--test-asr] [--model DIR] [--device auto\|cpu\|cuda] [--allow-cpu-fallback]` | Пробы FFmpeg и кодировщиков, обнаружение GPU, локальные модели и DLL. С `--test-asr` выполняет короткий инференс |
+| `prepare-asr MODEL [--allow-download]` | Находит локальную модель (`tiny`, `base`, `small`, `large-v3-turbo`). С флагом разрешает загрузку недостающей модели |
 | `init [DIR] [--id ID] [--media FILE]` | Создать проект и при необходимости импортировать записи сразу |
 | `import FILE [FILE ...] [--kind source\|video\|audio\|image\|lut3d]` | Зарегистрировать локальный ресурс. `--id` и `--label` для одного файла, `--stream N` выбирает звуковые дорожки |
 | `assets` | Список ID, длительностей, потоков и отпечатков |
@@ -18,7 +19,7 @@
 | `validate [PLAN]` | Структурная и семантическая проверка с расчётом таймлайна |
 | `compile [PLAN]` | Сохранить план и вычисленное отображение времени |
 | `preview [PLAN] [--start-ms N] [--end-ms M]` | Предпросмотр всей композиции или диапазона. Длинная сторона не более 640 px |
-| `render [PLAN] [--output FILE] [--encoder auto\|cpu\|nvenc]` | Итоговый MP4, измерения и отчёт. Планы по умолчанию читаются из `edit_plan.json` |
+| `render [PLAN] [--output FILE] [--encoder auto\|cpu\|nvenc] [--no-cpu-fallback]` | Итоговый MP4, измерения и отчёт. Планы по умолчанию читаются из `edit_plan.json` |
 | `inspect TARGET` | Реестр по ID, чтение локального JSON или технический разбор медиа |
 | `status` | Идентификаторы завершённого анализа, планы и отчёты |
 
@@ -73,3 +74,7 @@ cutonaut capabilities --fields features.composition.video_effects --json
 `null` в конце. Между вызовами страницы отражают текущее состояние проекта.
 `--full` применяется отдельно от выбора полей и пагинации. Команды читают
 локальный JSON целиком перед выбором страницы.
+
+Для `analyze` уточняйте бэкенд флагом `--device auto|cpu|cuda` и разрешайте
+переход на CPU при неудачной пробе в режиме auto через `--allow-cpu-fallback`.
+Смотрите `features.transcript.devices` в компактном ответе и манифесте.

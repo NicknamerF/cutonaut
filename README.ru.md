@@ -87,7 +87,7 @@ $cutonaut = ".\.venv\Scripts\cutonaut.exe"
 
 См. [сценарий работы агента](AGENT_GUIDE.md) и [справочник CLI](docs/CLI.md).
 
-Установите wheel в Python-окружение, каталог команд которого доступен в PATH. Эти команды работают из любой папки с записями.
+После установки wheel эти команды работают из любой папки с записями. Если Scripts отсутствует в PATH, используйте приведённый ниже вызов через Python.
 
 ```text
 cutonaut guide
@@ -97,7 +97,23 @@ cutonaut examples
 cutonaut examples edit-plan
 ```
 
-Для Codex скопируйте [Skill Cutonaut](skills/cutonaut/SKILL.md) в `$HOME/.agents/skills/cutonaut/SKILL.md`, чтобы он был доступен в разных рабочих папках. Вызовите `$cutonaut` в Codex CLI или выберите его в списке навыков. Если навык не появился, перезапустите Codex. [Codex documentation](https://learn.chatgpt.com/docs/build-skills).
+### Установка wheel на Windows
+
+Укажите фактический путь к wheel. Для сборки wheel из репозитория выполните `python -m pip wheel --no-deps --wheel-dir dist .`.
+
+```powershell
+py -3.11 -m pip install --user --upgrade "C:/path/to/cutonaut-0.1.0-py3-none-any.whl"
+cutonaut --version
+py -3.11 -m cutonaut --version
+py -3.11 -m cutonaut doctor --json
+py -3.11 -m cutonaut skill --install "$HOME/.agents/skills"
+```
+
+Если `cutonaut` отсутствует в PATH, используйте Python, которым устанавливали wheel, и подставляйте `py -3.11 -m cutonaut` во все команды. В виртуальном окружении используйте его Python и уберите `--user`. При ошибке запуска модуля посмотрите список интерпретаторов через `py -0p` и выполните `py -3.11 -m pip show cutonaut` и `py -3.11 -m pip check`. Раздел `installation` в ответе `doctor` показывает активный Python, путь пакета, launcher из PATH и каталоги Scripts. FFmpeg и FFprobe проверяются отдельно.
+
+Из любой рабочей папки доступны справочные команды `guide`, `capabilities --json`, `schema edit-plan` и `examples edit-plan`. CLI может использовать любой клиент или человек, который передаёт результаты агенту.
+
+Последняя команда устанавливает встроенный [skill](cutonaut/SKILL.md) для Codex. После обновления wheel повторите её, чтобы заменить файл skill версией из пакета. Выберите skill или вызовите `$cutonaut` в Codex. При необходимости начните новый сеанс. Для других клиентов укажите их каталог навыков или выведите Markdown через `cutonaut skill`.
 
 
 ## Протокол монтажа JSON
@@ -123,11 +139,22 @@ Cutonaut Edit Protocol (CEP) определяет манифесты анали�
 
 Нужен 64-битный Python 3.11 или новее. Добавьте `ffmpeg.exe` и `ffprobe.exe` в PATH. Сборка FFmpeg должна включать `libx264`, `drawtext` и `loudnorm`. Для pitch shift нужен `rubberband`. Для NVENC нужен совместимый драйвер NVIDIA.
 
-`doctor` пробует оба кодировщика и сообщает, видит ли CTranslate2 CUDA. Укажите `--encoder cpu` или `--device cpu` для кодирования или распознавания на CPU. При автоматическом переключении сообщение выводится в stderr.
+`doctor --json` отдельно показывает обнаружение GPU (`gpus`, `cuda_devices`), результат кодирования одного кадра FFmpeg через NVENC (`nvenc`), модели ASR и наличие CUDA DLL (`asr`). Команда `doctor --test-asr --model DIR --device cuda --json` выполняет короткий инференс выбранной модели. NVENC может работать на обнаруженной карте даже при отсутствии cuBLAS для ASR. Проба проверяет запуск инференса. Качество распознавания и расход памяти зависят от записи и модели.
 
-Для CUDA ASR нужны CUDA 12 cuBLAS и cuDNN 9. Команда `pip install -c requirements-win311.txt ".[asr,cuda,test]"` устанавливает около 1,3 ГБ библиотек NVIDIA в виртуальное окружение. Для DLL в отдельных каталогах задайте пути через `CUTONAUT_CUDA_DLL_DIRS`, разделив их точкой с запятой. Проверьте модель и библиотеки командой `doctor --test-asr --model DIR --device cuda --json`. См. [настройку GPU для Faster Whisper](https://github.com/SYSTRAN/faster-whisper#gpu).
+Для анализа `--device cuda` требует CUDA, а `--device cpu` выбирает CPU. В режиме по умолчанию `--device auto` добавляйте `--allow-cpu-fallback`, только если допустима обработка на CPU. Анализ выполняет пробу до обработки и сообщает выбранный бэкенд в stderr. Ошибка во время транскрипции останавливает запуск с сохранением завершённых блоков. Результаты CPU и CUDA кешируются отдельно. Компактный ответ и манифест сохраняют фактически использованные устройства. Для предпросмотра и рендера используйте `--encoder nvenc` или `--encoder cpu` для явного выбора. Автовыбор кодировщика допускает переход на CPU. Флаг `--no-cpu-fallback` требует NVENC и в автоматическом режиме. Отчёт сохраняет выбранный кодек.
 
-Для ASR нужны локальные веса CTranslate2 с `model.bin`, `config.json`, `tokenizer.json` и словарём, например [faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) или [faster-whisper-large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo). Укажите `--model` или `CUTONAUT_ASR_MODEL`. Cutonaut также проверяет локальный кеш Hugging Face.
+### Подготовка зависимостей и моделей ASR
+
+Установите дополнения CUDA в Python-окружение Cutonaut после разрешения загрузки примерно 1,3 ГБ библиотек NVIDIA. CUDA 12 cuBLAS и cuDNN 9 поставляются в отдельных wheel NVIDIA. Cutonaut обнаруживает их в окружении Python, включая пользовательскую установку. Для уже подготовленных каталогов CUDA укажите PATH или `CUTONAUT_CUDA_DLL_DIRS` со списком через точку с запятой. [Настройка GPU для Faster Whisper](https://github.com/SYSTRAN/faster-whisper#gpu).
+
+```powershell
+python -m pip install "cutonaut[asr,cuda]==0.1.0"
+cutonaut prepare-asr tiny
+cutonaut prepare-asr tiny --allow-download
+cutonaut doctor --test-asr --device cuda --json
+```
+
+`prepare-asr` сначала проверяет локальный кеш Hugging Face. Флаг `--allow-download` явно разрешает загрузку выбранной модели. Доступны `tiny`, `base`, `small` и `large-v3-turbo`. Для установки без сети используйте `python -m pip install --no-index --find-links WHEELHOUSE "cutonaut[asr,cuda]==0.1.0"` с заранее подготовленными wheel. Укажите полный каталог модели через `--model` или `CUTONAUT_ASR_MODEL`, либо задайте подготовленный кеш Hugging Face через `HF_HUB_CACHE`. В каталоге модели нужны `model.bin`, `config.json`, `tokenizer.json` и словарь модели. Обычный анализ и doctor работают с локальными файлами.
 
 ## Текущие ограничения
 

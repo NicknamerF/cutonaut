@@ -680,9 +680,10 @@ def visual_fingerprints(item):
                 yield from visual_fingerprints(child)
 
 
-def render_video(tl, project, work, start, end, requested):
+def render_video(tl, project, work, start, end, requested, allow_cpu_fallback=True):
     machine = hardware()
-    if requested == "cpu" or (requested == "auto" and not machine["nvenc"]):
+    can_fallback = requested == "auto" and allow_cpu_fallback
+    if requested == "cpu" or (can_fallback and not machine["nvenc"]):
         codec = "libx264"
         require(machine["libx264"], "ENCODER_UNAVAILABLE", "FFmpeg needs libx264 for CPU encoding")
         if requested == "auto":
@@ -691,6 +692,7 @@ def render_video(tl, project, work, start, end, requested):
     else:
         require(machine["nvenc"], "ENCODER_UNAVAILABLE", "NVENC probe failed; use --encoder cpu")
         codec = "h264_nvenc"
+    notice(f"Video encoder ready: {codec}.")
     chunks = list(boundaries(tl, start, end))
     cache_dir = project.root / "cache" / "video"
     cache_dir.mkdir(exist_ok=True)
@@ -725,7 +727,7 @@ def render_video(tl, project, work, start, end, requested):
             try:
                 ffmpeg(args, cwd=work)
             except CutonautError as error:
-                if codec != "h264_nvenc" or requested != "auto" or not machine["libx264"] or not any(
+                if codec != "h264_nvenc" or not can_fallback or not machine["libx264"] or not any(
                     word in str(error).lower() for word in ("nvenc", "cuda", "initializeencoder")
                 ):
                     raise

@@ -105,7 +105,7 @@ class CudaWorker:
 
     def transcribe(self, samples, probe):
         samples = np.ascontiguousarray(samples, dtype="<f4")
-        result = self.request({"samples": len(samples), "probe": probe}, samples)
+        result = self.request({"samples": len(samples), "probe": probe}, samples, timeout=60 if probe else 900)
         return result["segments"], result["language"]
 
     def close(self):

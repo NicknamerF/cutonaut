@@ -4,13 +4,16 @@ from importlib.resources import files
 import json
 import os
 import sys
+import sysconfig
+from shutil import which
 from pathlib import Path
 
 from . import __version__
-from .common import CutonautError, digest, notice, publication, read_json, write_json
+from .asr_environment import MODEL_REPOS, cached_models, local_model, missing_model_files, model_cache, prepare_model
+from .common import CutonautError, atomic_text, digest, notice, publication, read_json, write_json
 from .cli_output import check_result_options, collection_options, compact_result, field_option
 from .contracts import KINDS, VERSIONS, capabilities, schema_for
-from .media import MEDIA_SUFFIXES, hardware, probe, summarize
+from .media import MEDIA_SUFFIXES, cuda_dll_inventory, hardware, probe, summarize
 from .project import Project
 
 
@@ -61,6 +64,9 @@ def parser(machine_mode=False):
         return sub
 
     command("guide", "Read the installed agent workflow.")
+    skill = command("skill", "Print the packaged skill or install it in an explicit skills directory.")
+    skill.add_argument("--install", type=Path, metavar="SKILLS_DIR",
+                       help="write or update SKILLS_DIR/cutonaut/SKILL.md")
     schema = command("schema", "Print a packaged JSON Schema or list available document kinds.")
     schema.add_argument("kind", nargs="?", choices=[kind.replace("_", "-") for kind in KINDS],
                         type=lambda value: value.replace("_", "-"))
@@ -70,6 +76,10 @@ def parser(machine_mode=False):
     doctor.add_argument("--test-asr", action="store_true", help="run short inference using local weights")
     doctor.add_argument("--model", type=Path, help="override the detected local model for --test-asr")
     doctor.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
+    doctor.add_argument("--allow-cpu-fallback", action="store_true", help="allow CPU if the auto ASR probe fails")
+    prepare = command("prepare-asr", "Locate or explicitly download a Faster Whisper model into the local cache.")
+    prepare.add_argument("model_name", choices=MODEL_REPOS)
+    prepare.add_argument("--allow-download", action="store_true", help="authorize downloading model weights")
     init = command("init", "Create a project and optionally import source files in one operation.")
     init.add_argument("directory", nargs="?", type=Path, help="default: current directory")
     init.add_argument("--id", dest="project_id", help="optional stable project ID")
@@ -87,6 +97,7 @@ def parser(machine_mode=False):
                       help="override selected audio stream(s) for one source; repeatable")
     task.add_argument("--input", type=Path, action="append", default=[], help="automatically register source; repeatable")
     task.add_argument("--model", type=Path, help="local CTranslate2 Faster Whisper model directory")
+    task.add_argument("--allow-cpu-fallback", action="store_true", help="allow CPU if the auto ASR preflight fails")
     task.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     task.add_argument("--language", help="language code, e.g. ru; autodetection by default")
     task.add_argument("--prompt", help="local vocabulary hint passed to ASR")
@@ -109,6 +120,7 @@ def parser(machine_mode=False):
         if name in {"preview", "render"}:
             sub.add_argument("--output", "-o", type=Path, help="local MP4 path")
             sub.add_argument("--encoder", choices=("auto", "cpu", "nvenc"), default="auto")
+            sub.add_argument("--no-cpu-fallback", action="store_true", help="require NVENC when encoding in auto mode")
             sub.add_argument("--overwrite", action="store_true", help="replace existing derived outputs")
         if name == "preview":
             sub.add_argument("--start-ms", type=millis)
@@ -128,24 +140,6 @@ def find_project(explicit):
         return explicit
     current = Path.cwd()
     return next((path for path in (current, *current.parents) if (path / "project.json").is_file()), current)
-
-
-def local_model():
-    if value := os.environ.get("CUTONAUT_ASR_MODEL", os.environ.get("CRABCUT_ASR_MODEL")):
-        return Path(value)
-    hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
-    cache = Path(os.environ.get("HF_HUB_CACHE", hf_home / "hub"))
-    for size in ("large-v3-turbo", "small", "base", "tiny"):
-        model = cache / f"models--Systran--faster-whisper-{size}"
-        candidates = sorted((model / "snapshots").glob("*"), reverse=True)
-        if (model / "refs" / "main").is_file():
-            ref = (model / "refs" / "main").read_text(encoding="ascii").strip()
-            if ref.isalnum():
-                candidates.insert(0, model / "snapshots" / ref)
-        for path in candidates:
-            if (path / "model.bin").is_file() and (path / "tokenizer.json").is_file():
-                return path
-    return None
 
 
 def import_new(project, paths):
@@ -183,6 +177,13 @@ def execute(args):
     name = args.command
     if name == "guide":
         return {"guide": files("cutonaut").joinpath("AGENT_GUIDE.md").read_text(encoding="utf-8")}
+    if name == "skill":
+        skill = files("cutonaut").joinpath("SKILL.md").read_text(encoding="utf-8")
+        if args.install is None:
+            return {"skill": skill}
+        target = args.install / "cutonaut" / "SKILL.md"
+        atomic_text(target, skill)
+        return {"skill_file": str(target.resolve()), "engine_version": __version__}
     if name == "schema":
         if args.kind is None:
             return {"schemas": [kind.replace("_", "-") for kind in KINDS]}
@@ -192,18 +193,39 @@ def execute(args):
             return {"examples": list(EXAMPLES)}
         template = files("cutonaut").joinpath("examples", EXAMPLES[args.example])
         return json.loads(template.read_text(encoding="utf-8"))
+    if name == "prepare-asr":
+        path = prepare_model(args.model_name, args.allow_download)
+        return {"model": str(path), "model_name": args.model_name}
     if name == "doctor":
         machine = dict(hardware())
         filters = machine.pop("filters")
+        machine["installation"] = {
+            "python": sys.executable,
+            "package": str(Path(__file__).resolve().parent),
+            "launcher_on_path": which("cutonaut"),
+            "scripts": sysconfig.get_path("scripts"),
+            "user_scripts": sysconfig.get_path("scripts", scheme=sysconfig.get_preferred_scheme("user")),
+        }
         machine["editing_filters"] = {key: key in filters for key in
                                       ("drawtext", "loudnorm", "atempo", "rubberband", "lut3d", "exposure")}
         model = args.model or local_model()
+        missing = missing_model_files(model) if model else None
+        machine["asr"] = {
+            "status": ("dependencies_missing" if not machine["asr_installed"] else
+                       "model_missing" if model is None or missing else "untested"),
+            "model": str(model.resolve()) if model else None,
+            "model_missing_files": missing,
+            "cache": str(model_cache()),
+            "cached_models": {name: str(path) for name, path in cached_models(model_cache()).items()},
+            "cuda_libraries": cuda_dll_inventory(),
+        }
         if args.test_asr:
             if not model:
                 raise CutonautError("ASR_MODEL_REQUIRED", "Use --model to select local Faster Whisper weights", exit_code=3)
             from .analysis import verify_asr
-            machine["asr_probe"] = verify_asr(model, args.device)
-        return {**machine, "local_asr_model": bool(model), "engine_version": __version__}
+            machine["asr_probe"] = verify_asr(model, args.device, args.allow_cpu_fallback)
+            machine["asr"]["status"] = "ready"
+        return {**machine, "local_asr_model": model is not None and not missing, "engine_version": __version__}
     if name == "init":
         project = Project.init(args.directory or args.project or Path.cwd(), args.project_id)
         with project.lock_at(project.root):
@@ -257,12 +279,13 @@ def execute(args):
                 model = local_model()
                 skip = not model or not importlib.util.find_spec("faster_whisper")
                 if skip:
-                    if args.require_asr:
+                    if args.require_asr or args.device != "auto":
                         raise CutonautError("ASR_UNAVAILABLE", "Install cutonaut[asr] and set --model to local weights", exit_code=3)
                     model = None
                     notice("Local Faster Whisper or weights unavailable. Running audio/scene analysis without transcription.")
             result = analyze(project, sources=args.source or ids or None, streams=args.stream, model=model,
-                             skip_asr=skip, device=args.device, language=args.language, prompt=args.prompt)
+                             skip_asr=skip, device=args.device, language=args.language, prompt=args.prompt,
+                             allow_cpu_fallback=args.allow_cpu_fallback)
             if not args.full:
                 manifest = project.root / "cache" / "analysis" / "manifests" / (result["analysis_id"] + ".json")
                 result.update(project_id=project.id, manifest_file=str(manifest))
@@ -293,7 +316,8 @@ def execute(args):
         from .render import render
         result = render(project, timeline, preview=name == "preview", output=args.output,
                         start_ms=getattr(args, "start_ms", None), end_ms=getattr(args, "end_ms", None),
-                        encoder=args.encoder, overwrite=args.overwrite)
+                        encoder=args.encoder, overwrite=args.overwrite,
+                        allow_cpu_fallback=not args.no_cpu_fallback)
         try:
             maintain_render_cache(project)
         except OSError as error:
@@ -319,7 +343,7 @@ FIXES = {
     "MISSING_TOOL": "Install FFmpeg and add ffmpeg.exe and ffprobe.exe to PATH, then run doctor.",
     "ASR_NOT_INSTALLED": "Install cutonaut[asr] in the Python environment running Cutonaut.",
     "ASR_MODEL_REQUIRED": "Supply a downloaded Faster Whisper CTranslate2 model directory with --model.",
-    "ASR_FAILED": "Run doctor --test-asr with the same model. Put CUDA 12 cuBLAS and cuDNN 9 on PATH or select --device cpu.",
+    "ASR_FAILED": "Run doctor to inspect DLLs and local models. Install cutonaut[asr,cuda] on Windows and retry doctor --test-asr with the same model, or select --device cpu.",
     "MEDIA_PROCESS_FAILED": "Inspect the FFmpeg diagnostic, run doctor, and retry with --encoder cpu for encoder errors.",
     "DISK_SPACE": "Free disk space on the indicated volume or use another output volume.",
     "CANCELLED": "Retry the same command to reuse completed cache entries.",
@@ -359,6 +383,8 @@ def main(argv=None):
             result = compact_result(parsed, result)
         if parsed.command == "guide" and not machine_mode:
             print(result["guide"], end="")
+        elif parsed.command == "skill" and "skill" in result and not machine_mode:
+            print(result["skill"], end="")
         else:
             if machine_mode:
                 if isinstance(result, dict):

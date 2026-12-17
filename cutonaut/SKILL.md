@@ -1,0 +1,14 @@
+---
+name: cutonaut
+description: Edit local video with the installed Cutonaut CLI. Use to analyze, trim, arrange, caption, preview, or render recordings through Cutonaut.
+---
+
+From the user's working directory, try `cutonaut --version`. If unavailable or broken, try `python -m cutonaut --version`; on Windows also try `py -m cutonaut --version` and use `py -0p` to identify a specific installed interpreter (for example `py -3.11 -m cutonaut --version`). A user install works through its Python even if Scripts is missing from PATH. If the user supplied a virtual environment, try its Python too. Keep the first working command prefix for every call.
+
+If these checks fail, report the attempted prefix and error. Use the intended interpreter's `-m pip show cutonaut` and `-m pip check` to distinguish a missing package from missing dependencies. Ask for the installed interpreter or wheel if needed. Do not scan drives for repositories, set PYTHONPATH, or inspect source code for routine editing.
+
+Run `cutonaut guide` using the working prefix. Use the installed capabilities, schema and examples as needed. Keep originals in place and use a separate project. Register inputs, use returned IDs, construct and validate the CEP plan, render, and check the report and relevant frames or audio. A human with CLI access can run the same commands and relay the requested JSON or files.
+
+Use `--json` with the compact default. Check the exit code, `ok`, diagnostics and per-item statuses. Read only the required fields or pages of the files referenced in the response. Use `--full` only when needed. Reply briefly in the user's language with the outcome, MP4 path and any issue affecting delivery. If blocked, give the failing command, main error and the next step.
+
+For transcription on GPU, run `doctor --test-asr --device cuda --model DIR --json` with the chosen local model. GPU detection and a working NVENC probe do not establish ASR readiness. On failure, inspect `doctor --json` for missing DLLs and cached models. Use the same Python environment to install the documented ASR/CUDA extras and use `prepare-asr MODEL` for cached weights. Obtain permission before downloading dependencies or weights. Select `--device cuda` or `--device cpu` explicitly when requested. Use `--allow-cpu-fallback` with auto only if the user accepts CPU. Report the backend from the compact result and any fallback affecting delivery.

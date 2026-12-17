@@ -76,7 +76,11 @@ def compact_result(args, result):
                             "output_start_frame", "output_end_frame"),
         }}
     if name == "analyze":
-        return {**result, "features": {key: pick(value, "status") for key, value in result["features"].items()}}
+        features = {key: pick(value, "status") for key, value in result["features"].items()}
+        transcript = result["features"]["transcript"]
+        if transcript.get("devices"):
+            features["transcript"].update(pick(transcript, "devices", "fallback_reason"))
+        return {**result, "features": features}
     if name == "export":
         root = Path(result["package"])
         manifest = result["manifest"]

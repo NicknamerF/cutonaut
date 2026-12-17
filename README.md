@@ -87,7 +87,7 @@ For a revision, save a complete new plan with a new `plan_id` and set `parent_pl
 
 See the [agent workflow](AGENT_GUIDE.md) and [CLI reference](docs/CLI.md).
 
-After installing the wheel into a Python environment whose scripts directory is on PATH, run these commands from any folder with recordings.
+After installing the wheel, run these commands from any folder with recordings. Use the Python module invocation below if Scripts is missing from PATH.
 
 ```text
 cutonaut guide
@@ -97,7 +97,23 @@ cutonaut examples
 cutonaut examples edit-plan
 ```
 
-For Codex, copy the [Cutonaut skill](skills/cutonaut/SKILL.md) to `$HOME/.agents/skills/cutonaut/SKILL.md` for use across working directories. Invoke `$cutonaut` in Codex CLI or select it from the skill picker. Restart Codex if the skill does not appear. [Codex documentation](https://learn.chatgpt.com/docs/build-skills).
+### Install a wheel on Windows
+
+Use the actual wheel path. To build the wheel from a checkout, run `python -m pip wheel --no-deps --wheel-dir dist .`.
+
+```powershell
+py -3.11 -m pip install --user --upgrade "C:/path/to/cutonaut-0.1.0-py3-none-any.whl"
+cutonaut --version
+py -3.11 -m cutonaut --version
+py -3.11 -m cutonaut doctor --json
+py -3.11 -m cutonaut skill --install "$HOME/.agents/skills"
+```
+
+When `cutonaut` is missing from PATH, use the same Python that installed the wheel and substitute `py -3.11 -m cutonaut` in every command. With a virtual environment, omit `--user` and use its Python. If the module fails to start, use `py -0p` to identify interpreters and run `py -3.11 -m pip show cutonaut` and `py -3.11 -m pip check`. The doctor's `installation` section reports the active Python, package path, PATH launcher and Scripts directories. Its media checks report FFmpeg and FFprobe separately.
+
+From any working directory, use `guide`, `capabilities --json`, `schema edit-plan` and `examples edit-plan` to read the installed references. The engine is usable by any CLI client or by a person relaying CLI results.
+
+The last command installs the bundled [skill](cutonaut/SKILL.md) for Codex. After upgrading the wheel, repeat it to replace that skill file with the bundled version. Select the skill or invoke `$cutonaut` in Codex. Start a new session if necessary. For other clients, supply their skills directory or use `cutonaut skill` to print the Markdown.
 
 
 ## JSON Editing Protocol
@@ -123,11 +139,22 @@ Availability depends on the CEP version and FFmpeg build. See [implementation st
 
 Use 64-bit Python 3.11 or later and put `ffmpeg.exe` and `ffprobe.exe` on PATH. The FFmpeg build needs `libx264`, `drawtext`, and `loudnorm`. Pitch shift requires `rubberband`. NVENC requires a compatible NVIDIA driver.
 
-`doctor` probes both encoders and reports CTranslate2 CUDA availability. Use `--encoder cpu` or `--device cpu` to select CPU encoding or recognition. Automatic selection reports fallback on stderr.
+`doctor --json` reports GPU detection (`gpus`, `cuda_devices`), a one-frame FFmpeg NVENC encode (`nvenc`), and ASR model and CUDA DLL inventory (`asr`). Use `doctor --test-asr --model DIR --device cuda --json` for a short inference with the selected model. A detected GPU can have working NVENC while ASR is missing cuBLAS. The probe checks inference, while transcription quality and memory usage depend on the recording and model.
 
-CUDA ASR requires CUDA 12 cuBLAS and cuDNN 9. Use `pip install -c requirements-win311.txt ".[asr,cuda,test]"` to install about 1.3 GB of NVIDIA libraries in the virtual environment. For other DLL locations, use a semicolon-separated list in `CUTONAUT_CUDA_DLL_DIRS`. Check the model and libraries with `doctor --test-asr --model DIR --device cuda --json`. See [Faster Whisper GPU setup](https://github.com/SYSTRAN/faster-whisper#gpu).
+For analysis, `--device cuda` requires CUDA and `--device cpu` selects CPU. With the default `--device auto`, add `--allow-cpu-fallback` only if CPU is acceptable. Analysis probes before processing and announces the selected backend on stderr. A failure during transcription stops the run and preserves completed chunks. CPU and CUDA transcripts have separate checkpoints. The compact response and manifest record the devices actually used. For preview and render, use `--encoder nvenc` or `--encoder cpu` to require an encoder. Auto encoding allows CPU fallback by default. Add `--no-cpu-fallback` to require NVENC in auto mode. The report records the selected codec.
 
-ASR needs local CTranslate2 weights with `model.bin`, `config.json`, `tokenizer.json`, and a vocabulary. Examples include [faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) and [faster-whisper-large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo). Set `--model` or `CUTONAUT_ASR_MODEL`. Cutonaut also checks the local Hugging Face cache.
+### Prepare ASR dependencies and models
+
+In the Python environment that runs Cutonaut, install the Windows CUDA extras after authorizing downloads of about 1.3 GB of NVIDIA libraries. CUDA 12 cuBLAS and cuDNN 9 come from separate NVIDIA wheels. Cutonaut discovers them in the Python installation, including the user site. Existing driver/toolkit installs can supply DLLs via PATH or `CUTONAUT_CUDA_DLL_DIRS` (semicolon-delimited). [Faster Whisper GPU setup](https://github.com/SYSTRAN/faster-whisper#gpu).
+
+```powershell
+python -m pip install "cutonaut[asr,cuda]==0.1.0"
+cutonaut prepare-asr tiny
+cutonaut prepare-asr tiny --allow-download
+cutonaut doctor --test-asr --device cuda --json
+```
+
+`prepare-asr` first checks the local Hugging Face cache. `--allow-download` explicitly permits network access for the selected model. Choose `tiny`, `base`, `small` or `large-v3-turbo`. For offline setup, use `python -m pip install --no-index --find-links WHEELHOUSE "cutonaut[asr,cuda]==0.1.0"` with the required wheels already staged. Supply a complete model directory with `--model` or `CUTONAUT_ASR_MODEL`, or point `HF_HUB_CACHE` at a prepared Hugging Face cache. The model directory must include `model.bin`, `config.json`, `tokenizer.json` and the model vocabulary. Ordinary analysis and doctor use local files.
 
 ## Current Limitations
 

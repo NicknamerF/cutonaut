@@ -5,9 +5,12 @@ Cutonaut выполняет технический анализ и монтаж.
 ## Работа из папки с записями
 
 Проверьте доступность команды через `cutonaut --version` и прочитайте `cutonaut guide`.
-Если команда отсутствует, проверьте PATH активного Python-окружения. В том же
-окружении можно вызвать `python -m cutonaut`. Для анализа и рендера нужны
-`ffmpeg` и `ffprobe` в PATH.
+Если launcher недоступен, используйте `python -m cutonaut` или на Windows
+`py -3.11 -m cutonaut` с версией Python, в которую установлен пакет (`py -0p`
+выводит список). Этот префикс заменяет `cutonaut` во всех примерах. При ошибке
+проверьте `-m pip show cutonaut` и `-m pip check` тем же интерпретатором.
+Для анализа и рендера нужны `ffmpeg` и `ffprobe` в PATH. Если агент не имеет
+доступа к CLI, человек может выполнить команды локально и передать результаты.
 
 1. Запустите `cutonaut doctor --json` и `cutonaut capabilities --json`.
    Первый вызов проверяет окружение, второй показывает версии CEP. По мере
@@ -27,6 +30,14 @@ Cutonaut выполняет технический анализ и монтаж.
    Если нужны реплики, используйте `--require-asr` с установленным
    `cutonaut[asr]` и локальными весами Faster Whisper через `--model` или
    `CUTONAUT_ASR_MODEL`. Без них обычный анализ может продолжиться без текста.
+   Для GPU выполните `cutonaut doctor --test-asr --device cuda --model DIR --json`.
+   `gpus` и `cuda_devices` показывают обнаружение GPU, `nvenc` — результат
+   кодирования, а `asr_probe.device` — бэкенд реального инференса.
+   Если проба не проходит, проверьте `asr.cuda_libraries` и `asr.cached_models`
+   через `doctor --json`. Для анализа задайте `--device cuda` или `--device cpu`.
+   Разрешайте `--allow-cpu-fallback` для auto только с согласия пользователя.
+   Устанавливайте дополнения и используйте `prepare-asr NAME --allow-download`
+   после разрешения на загрузку. Обычная команда `prepare-asr NAME` проверяет кеш.
 3. Выполните `cutonaut -p PROJECT export ANALYSIS_ID --protocol 1.1 --json`.
    Возьмите `project_id`, `analysis_id`, `sources[].source_id` и доступную
    длительность из файла `manifest_file`. Изучите сохранённые обзорные части в каталоге

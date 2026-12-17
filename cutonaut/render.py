@@ -87,7 +87,8 @@ def delivery(tl, staged, stage_file, work):
     return artifacts
 
 
-def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=None, encoder="auto", overwrite=False):
+def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=None, encoder="auto", overwrite=False,
+           allow_cpu_fallback=True):
     started = time.monotonic()
     suffix = "preview" if preview else "final"
     stem = tl.plan["plan_id"]
@@ -148,7 +149,7 @@ def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=Non
 
             partial = stage_file("render.mp4")
             begin = time.monotonic()
-            concat, codec, video_cache = render_video(tl, project, work, lo, hi, encoder)
+            concat, codec, video_cache = render_video(tl, project, work, lo, hi, encoder, allow_cpu_fallback)
             phase["video_s"] = round(time.monotonic() - begin, 3)
             sample_lo = tl.sample(tl.frame_time(lo))
             sample_hi = tl.sample(tl.frame_time(hi))
