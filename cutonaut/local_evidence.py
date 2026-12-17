@@ -1,20 +1,36 @@
 """Bounded evidence computed directly from a registered source."""
 from fractions import Fraction
 from pathlib import Path
+import re
 import tempfile
 
 from PIL import Image
 
-from .analysis import (FRAME_EVENT, Transcriber, audio_windows, decode_audio, model_key,
+from .analysis import (Transcriber, audio_windows, decode_audio, model_key,
                        bind_transcript, transcript_rows)
 from .asr_environment import missing_model_files
 from .common import CutonautError, write_json
-from .media import ffmpeg, media_input
+from .media import ffmpeg, media_input, seconds
 from .project import stream_of
 
 MAX_LOCAL_MS = 60000
 MAX_LOCAL_FRAMES = 120
 MAX_LOCAL_BATCH_MS = 300000
+
+
+SHOWINFO_TIME_BASE = re.compile(r"config in time_base:\s*(\d+/\d+)")
+SHOWINFO_PTS = re.compile(r"\bn:\s*\d+\s+pts:\s*(-?\d+)\b")
+
+
+def presentation_times(log):
+    time_base = None
+    for line in log.splitlines():
+        if "Parsed_showinfo_" not in line:
+            continue
+        if match := SHOWINFO_TIME_BASE.search(line):
+            time_base = Fraction(match[1])
+        elif time_base is not None and (match := SHOWINFO_PTS.search(line)):
+            yield int(match[1]) * time_base * 1000
 
 
 def frame_at(cache, entry, stream, start, end, target, width=640, height=360):
@@ -24,17 +40,14 @@ def frame_at(cache, entry, stream, start, end, target, width=640, height=360):
             ["-copyts", "-start_at_zero", *media_input(entry["path"], start), "-map", f"0:{stream}",
              "-an", "-vf", f"showinfo,scale={width}:{height}:force_original_aspect_ratio=decrease,setsar=1",
              "-frames:v", "1", "-threads", "1", "-update", "1", path], level="info")
-        match = FRAME_EVENT.search(stderr)
-        if not path.is_file() or not match:
-            raise CutonautError("EVIDENCE_EMPTY", "No decoded frame in the requested interval")
-        stamp = Fraction(match[1]) * 1000
-        if not start <= stamp < end:
+        stamp = next(presentation_times(stderr), None)
+        if not path.is_file() or stamp is None or not start <= stamp < end:
             raise CutonautError("EVIDENCE_EMPTY", "No decoded frame in the requested interval")
         with Image.open(path) as image:
             image.load()
         image.save(path, quality=88, comment=str(stamp).encode("ascii"))
 
-    cache.image(["source-frame-v1", entry["fingerprint"], stream, start, end, width, height], target, extract)
+    cache.image(["source-frame-v2", entry["fingerprint"], stream, start, end, width, height], target, extract)
     with Image.open(target) as image:
         stamp = Fraction(image.info["comment"].decode("ascii"))
     return {"requested_source_ms": start, "decoded_source_ms": round(stamp),
@@ -76,13 +89,16 @@ def frame_artifacts(cache, entry, item, root, filename):
     return [filename, index], {"video_stream_index": video, "frames": len(cells)}
 
 
-def local_audio_metrics(cache, entry, stream, start, end):
+def local_audio_metrics(cache, entry, stream, start, end, window_ms=250):
     def measure():
         with tempfile.TemporaryDirectory(prefix="local-audio-", dir=cache.project.root / "cache") as work:
             pcm = decode_audio(entry, stream, start, end, Path(work) / "audio.f32")
-        return audio_windows(pcm, start, end)
+        return audio_windows(pcm, start, end, window_ms)
 
-    return cache.json("local", ["audio-windows-v1", entry["fingerprint"], stream, start, end], measure)[1]
+    key = ["audio-windows-v1", entry["fingerprint"], stream, start, end]
+    if window_ms != 250:
+        key.append(window_ms)
+    return cache.json("local", key, measure)[1]
 
 
 class LocalASR:
@@ -121,14 +137,36 @@ class LocalASR:
             with tempfile.TemporaryDirectory(prefix="local-asr-", dir=self.cache.project.root / "cache") as work:
                 pcm = decode_audio(entry, stream, start, end, Path(work) / "audio.f32")
             segments, detected = self.backend.transcribe(pcm)
-            records = transcript_rows(segments, start, start, end, {**entry, "id": "cached"}, stream)
+            records = transcript_rows(segments, start, start, end, {**entry, "id": "cached"}, stream,
+                                      clamp_to_range=True)
             return {"language": detected, "device": self.backend.device, "compute_type": self.backend.compute_type,
                     "rows": [{key: value for key, value in row.items() if key not in {"source_id", "segment_id"}}
                              for row in records]}
 
-        key = ["local-whisper-v1", entry["fingerprint"], stream, start, end, device, self.language,
+        key = ["local-whisper-v2", entry["fingerprint"], stream, start, end, device, self.language,
                self.versions, self.model_stamp]
         _, data = self.cache.json("asr", key, recognize)
         return bind_transcript(data["rows"], entry["id"], stream), {key: data[key] for key in
                                                                   ("language", "device", "compute_type")}
+
+MAX_EXACT_MS = 10000
+MAX_EXACT_BATCH_MS = 60000
+EXACT_AUDIO_WINDOW_MS = 20
+EXACT_PAUSE_MS = 80
+
+
+def visual_changes(cache, entry, stream, start, end):
+    """Run the scene-change heuristic on native decoded frames in a short range."""
+    def measure():
+        args = media_input(entry["path"], start)
+        _, _, stderr = ffmpeg(
+            ["-copyts", "-start_at_zero", *args[:-2], "-t", seconds(end - start), *args[-2:],
+             "-map", f"0:{stream}", "-an", "-vf", "scale=256:-2,select='gt(scene,0.35)',showinfo",
+             "-fps_mode", "passthrough", "-f", "null", "-"], level="info")
+        stamps = presentation_times(stderr)
+        return [{"type": "visual_change_candidate", "timestamp_ms": round(stamp),
+                 "source_time_ms": str(stamp), "stream_index": stream,
+                 "detector": "ffmpeg_scene_native_frames_0.35"} for stamp in stamps if start <= stamp < end]
+
+    return cache.json("visual", ["native-scenes-v2", entry["fingerprint"], stream, start, end], measure)[1]
 

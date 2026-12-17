@@ -48,6 +48,11 @@ Cutonaut выполняет технический анализ и монтаж.
    `package`. Для уточнений используйте `cutonaut examples evidence-request`,
    `cutonaut schema evidence-request` и `cutonaut -p PROJECT evidence REQUEST --json`.
    Флаг `--allow-media` разрешает локальные кадры и короткие фрагменты.
+   Для Semantic Zoom начните с `overview_file` из `export`, затем уточните
+   соседние реплики, действия и подводки локальными пакетами evidence. Вокруг
+   предполагаемой склейки задайте `"detail": "exact"` без `analysis_id`.
+   Сверьте кадры, слова и паузы; визуальные изменения и порог тишины дают
+   технические ориентиры для просмотра.
 4. Создайте UTF-8 файл плана сами. Для последовательного монтажа возьмите
    `cutonaut examples edit-plan`, для многодорожечной композиции и ключевых
    кадров — `cutonaut examples keyframes` и экспорт с `--protocol 1.2`.

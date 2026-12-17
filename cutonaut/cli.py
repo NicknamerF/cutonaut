@@ -115,6 +115,7 @@ def parser(machine_mode=False):
     export = command("export", "Write a path-free editor package with manifest, review parts and current schema.")
     export.add_argument("analysis_id", nargs="?", help="defaults to most recently saved analysis")
     export.add_argument("--protocol", choices=VERSIONS, default="1.1")
+    export.add_argument("--allow-media", action="store_true", help="include sparse local overview frames")
     request = command("evidence", "Answer a bounded evidence request using local project data.")
     request.add_argument("request", type=Path)
     request.add_argument("--refresh", choices=("frames", "local", "asr"), action="append", default=[])
@@ -320,7 +321,8 @@ def execute(args):
         if name in {"export", "evidence"}:
             from .exchange import evidence, export_package
             if name == "export":
-                return export_package(project, args.analysis_id or latest_analysis(project), args.protocol)
+                return export_package(project, args.analysis_id or latest_analysis(project), args.protocol,
+                                      allow_media=args.allow_media)
             return evidence(project, read_json(args.request), args.allow_media, refresh=args.refresh,
                             model=args.model or local_model(), device=args.device,
                             language=args.language, allow_cpu_fallback=args.allow_cpu_fallback)

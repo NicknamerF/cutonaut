@@ -190,3 +190,9 @@ Run `cutonaut survey-audio SOURCE_ID --json` after import to compare up to five 
 ### Evidence before global analysis
 
 After `cutonaut init` and `cutonaut import FILE`, use `cutonaut examples local-evidence-request` as a template. Fill in registered IDs and SOURCE ranges in integer milliseconds. Omit `analysis_id` and run `cutonaut evidence REQUEST.json --json`. Add `--allow-media` for frames, contact sheets and excerpts, or `--model DIR --device cpu` for local word transcripts. Use `stream_index` to investigate an isolated stream before committing to an analysis or mix.
+
+### Semantic Zoom
+
+1. **Global.** Run `cutonaut export ANALYSIS_ID --json` and read `overview_file` for up to 24 time bins per source with scene counts, audio peaks, quiet windows and transcript counts. The manifest links the existing ASR review parts. Add `--allow-media` for up to 12 sparse frames per source in a separate local export.
+2. **Local.** Use `cutonaut evidence REQUEST.json --json` for selected intervals, neighboring lines, denser sheets or excerpts. Omit `analysis_id` for direct measurement.
+3. **Exact.** Set `"detail": "exact"` and omit `analysis_id` to investigate up to 10 seconds per item and 60 seconds per batch. Audio windows are 20 ms, pause candidates span at least 80 ms, and the scene heuristic examines native decoded frames. Requested contact sheet steps can be as short as 20 ms. Frame timing follows source PTS and word timing remains estimated. Use the returned cues and media to choose edit points.

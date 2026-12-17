@@ -111,10 +111,10 @@ def test_asr_cache_keys_isolate_model_backend_and_stream(tmp_path, monkeypatch):
     assert updated["cache"]["asr"]["misses"] == 1
     assert updated["cache"]["audio"]["hits"] == updated["cache"]["visual"]["hits"] == 1
 
-def local_request(project, tmp_path, name, items):
+def local_request(project, tmp_path, name, items, **options):
     path = tmp_path / (name + ".json")
     path.write_text(json.dumps({"kind": "evidence_request", "protocol_version": "1.2",
-                                "project_id": project.id, "request_id": name, "items": items}), encoding="utf-8")
+                                "project_id": project.id, "request_id": name, "items": items, **options}), encoding="utf-8")
     return path
 
 
@@ -158,7 +158,7 @@ def test_local_evidence_batch_without_analysis(tmp_path):
     assert not list((project.root / "cache" / "analysis" / "manifests").glob("*.json"))
     retry = cli(project, "evidence", local_request(project, tmp_path, "retry", items), "--allow-media")
     assert retry["cache"]["frames"] == {"hits": 4, "misses": 0}
-    assert retry["cache"]["local"] == {"hits": 2, "misses": 0}
+    assert retry["cache"]["local"] == {"hits": 3, "misses": 0}
 
 
 @pytest.mark.skipif(not os.environ.get("CUTONAUT_TEST_SPEECH") or not os.environ.get("CUTONAUT_ASR_MODEL"),
@@ -178,3 +178,86 @@ def test_local_transcript_before_global_analysis(tmp_path):
     assert all(250 <= word["start_ms"] <= word["end_ms"] <= end for row in rows for word in row["words"])
     retry = cli(project, "evidence", local_request(project, tmp_path, "speech_repeat", [item]), *options)
     assert retry["cache"]["asr"] == {"hits": 1, "misses": 0}
+
+def test_semantic_zoom_overview_and_exact_evidence(tmp_path):
+    source = tmp_path / "cut-and-pause.mkv"
+    ffmpeg(["-f", "lavfi", "-i", "color=black:s=160x90:r=25:d=1",
+            "-f", "lavfi", "-i", "color=white:s=160x90:r=25:d=11",
+            "-f", "lavfi", "-i", r"aevalsrc=if(between(t\,0.8\,1.3)\,0\,0.1*sin(2*PI*440*t)):s=16000:d=12",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-c:a", "pcm_s16le", source])
+    project = Project.init(tmp_path / "zoom-project")
+    project.register(source, media_id="test")
+    analysis = cli(project, "analyze", "--skip-asr")
+    revision = analysis["analysis_id"]
+    global_text = cli(project, "export", revision)
+    index = json.loads(Path(global_text["overview_file"]).read_text(encoding="utf-8"))
+    indexed = index["sources"][0]
+    assert len(indexed["intervals"]) <= 24
+    assert indexed["intervals"][0]["start_ms"] == 0
+    assert indexed["intervals"][-1]["end_ms"] == 12000
+    assert sum(row["audio"]["1"]["windows"] for row in indexed["intervals"]) == 48
+    assert sum(row["scene_changes"] for row in indexed["intervals"]) == 1
+    assert "frames" not in indexed
+    enriched = cli(project, "export", revision, "--allow-media")
+    index = json.loads(Path(enriched["overview_file"]).read_text(encoding="utf-8"))
+    images, timings = (Path(enriched["package"]) / name for name in index["sources"][0]["frames"])
+    with Image.open(images) as sheet:
+        assert np.asarray(sheet).std() > 25
+    assert len(json.loads(timings.read_text(encoding="utf-8"))) <= 12
+    assert enriched["package"] != global_text["package"]
+
+    base = {"source_id": "test", "start_ms": 700, "end_ms": 1500}
+    items = [
+        {**base, "type": "event_list", "id": "cues", "stream_index": 1},
+        {**base, "type": "audio_metrics", "id": "audio", "stream_index": 1},
+        {**base, "type": "contact_sheet", "id": "dense", "step_ms": 40, "start_ms": 960, "end_ms": 1120},
+    ]
+    local = cli(project, "evidence", local_request(project, tmp_path, "local_zoom", items), "--allow-media")
+    assert local["items"][2]["status"] == "refused"
+    exact = cli(project, "evidence", local_request(project, tmp_path, "exact", items, detail="exact"), "--allow-media")
+    root = Path(exact["package"])
+    assert exact["detail"] == "exact"
+    assert all(row["status"] == "ready" for row in exact["items"])
+    cues = json.loads((root / "cues.json").read_text(encoding="utf-8"))
+    visual, = (row for row in cues if row["type"] == "visual_change_candidate")
+    pause, = (row for row in cues if row["type"] == "silence")
+    assert visual["timestamp_ms"] == 1000
+    assert (pause["start_ms"], pause["end_ms"]) == (800, 1300)
+    metrics = json.loads((root / "audio.json").read_text(encoding="utf-8"))
+    assert len(metrics) == 40
+    assert metrics[0]["end_ms"] - metrics[0]["start_ms"] == 20
+    frames = json.loads((root / "dense-index.json").read_text(encoding="utf-8"))
+    assert [row["decoded_source_ms"] for row in frames] == [960, 1000, 1040, 1080]
+    with Image.open(root / "dense.jpg") as sheet:
+        pixels = np.asarray(sheet)
+        assert np.mean(pixels[20:100, 25:175]) < 20
+        assert np.mean(pixels[20:100, 225:375]) > 220
+
+    over_limit = [{**base, "id": "too_long", "type": "event_list", "start_ms": 0, "end_ms": 11000}]
+    refused = cli(project, "evidence", local_request(project, tmp_path, "too_long", over_limit, detail="exact"))
+    assert refused["items"][0]["status"] == "refused"
+    assert "Exact intervals" in refused["items"][0]["warnings"][0]
+    oversized = [{**base, "type": "contact_sheet", "step_ms": 20, "start_ms": 0, "end_ms": 1000,
+                  "id": f"sheet_{index}"} for index in range(3)]
+    request = local_request(project, tmp_path, "too_many_frames", oversized, detail="exact")
+    failed = subprocess.run([sys.executable, "-m", "cutonaut", "-p", str(project.root), "--json",
+                             "evidence", str(request), "--allow-media"], capture_output=True, encoding="utf-8")
+    assert failed.returncode != 0
+    assert json.loads(failed.stdout)["errors"][0]["code"] == "EVIDENCE_LIMIT"
+
+def test_frame_uses_exact_pts_well_into_long_source(tmp_path):
+    source = tmp_path / "long-clock.mkv"
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=0.2",
+            "-vf", "setpts='if(eq(N,0),0,PTS+5400/TB)'", "-fps_mode", "passthrough",
+            "-c:v", "libx264", "-g", "1", source])
+    project = Project.init(tmp_path / "long-clock-project")
+    project.register(source, media_id="test")
+    item = {"source_id": "test", "type": "frame", "id": "late",
+            "start_ms": 5400041, "end_ms": 5400090}
+    request = local_request(project, tmp_path, "late", [item], detail="exact")
+    out = cli(project, "evidence", request, "--allow-media")
+    response = json.loads(Path(out["response_file"]).read_text(encoding="utf-8"))
+    row = response["items"][0]
+    assert row["status"] == "ready"
+    assert row["metadata"]["frame"]["decoded_source_time_ms"] == "5400080"

@@ -84,7 +84,7 @@ def compact_result(args, result):
     if name == "export":
         root = Path(result["package"])
         manifest = result["manifest"]
-        return {**pick(result, "package", "total_bytes"),
+        return {**pick(result, "package", "total_bytes", "overview_file"),
                 **pick(manifest, "project_id", "analysis_id", "protocol_version"),
                 "source_count": len(manifest["sources"]), "review_part_count": len(manifest["review_parts"]),
                 "manifest_file": str(root / "analysis_manifest.json"),
@@ -93,7 +93,7 @@ def compact_result(args, result):
         response = result["response"]
         return {"package": result["package"], "cache": result["cache"],
                 "response_file": str(Path(result["package"]) / "evidence_response.json"),
-                **pick(response, "project_id", "analysis_id", "request_id"),
+                **pick(response, "project_id", "analysis_id", "request_id", "detail"),
                 "items": [pick(item, "id", "source_id", "start_ms", "end_ms", "status", "files", "warnings")
                           for item in response["items"]]}
     if name == "capabilities":

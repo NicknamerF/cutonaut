@@ -5,20 +5,23 @@ import uuid
 from contextlib import ExitStack
 from pathlib import Path
 
-from .analysis import rows_for, scenes
+from .analysis import rows_for, scenes, silence_events
 from .analysis_cache import Checkpoints
 from .common import CutonautError, atomic_text, identifier, publication, stable_json, timestamp, write_json
 from .contracts import capabilities, edit_version, validate_doc
-from .local_evidence import (MAX_LOCAL_BATCH_MS, MAX_LOCAL_FRAMES, MAX_LOCAL_MS, LocalASR,
-                             frame_artifacts, local_audio_metrics)
+from .local_evidence import (EXACT_AUDIO_WINDOW_MS, EXACT_PAUSE_MS, MAX_EXACT_BATCH_MS, MAX_EXACT_MS,
+                             MAX_LOCAL_BATCH_MS, MAX_LOCAL_FRAMES, MAX_LOCAL_MS, LocalASR, frame_artifacts,
+                             local_audio_metrics, visual_changes)
+from .overview import overview
 from .media import ffmpeg, hardware, media_input, seconds
 from .project import stream_of
 from .timeline import require
 
 
-def export_package(project, analysis_id, version):
+def export_package(project, analysis_id, version, *, allow_media=False):
     state = project.analysis(analysis_id)
-    root = project.root / "export" / f"{analysis_id}-{version}"
+    suffix = "-media" if allow_media else ""
+    root = project.root / "export" / f"{analysis_id}-{version}{suffix}"
     sources, parts = [], []
     for source in state["sources"]:
         entry = project.resource(source, ("source",))
@@ -83,13 +86,15 @@ def export_package(project, analysis_id, version):
         "The user decides whether to transfer local excerpts.\n"
     )
     atomic_text(root / "EDITOR.txt", guide)
+    index_file, media_files = overview(project, state, sources, parts, root, allow_media)
     project.assert_stable()
-    return {"package": str(root), "manifest": result, "files": ["analysis_manifest.json", "capabilities.json",
-            "edit-plan.schema.json", "EDITOR.txt", *(part["file"] for part in parts)],
+    return {"package": str(root), "manifest": result, "overview_file": str(index_file),
+            "files": ["analysis_manifest.json", "capabilities.json", "edit-plan.schema.json", "EDITOR.txt",
+                      index_file.name, *media_files, *(part["file"] for part in parts)],
             "total_bytes": sum(file.stat().st_size for file in root.rglob("*") if file.is_file())}
 
 
-def evidence_item(project, state, item, root, allow_media, cache, asr):
+def evidence_item(project, state, item, root, allow_media, cache, asr, exact):
     key, source = identifier(item["id"]), item["source_id"]
     start, end = item["start_ms"], item["end_ms"]
     entry = project.resource(source, ("source",))
@@ -102,8 +107,12 @@ def evidence_item(project, state, item, root, allow_media, cache, asr):
     kind, stream = item["type"], item.get("stream_index")
     result = {"id": key, "source_id": source, "start_ms": start, "end_ms": end, "time_space": "SOURCE",
               "status": "ready", "files": [], "warnings": []}
-    if state is None and kind != "contact_sheet":
+    if exact:
+        require(end - start <= MAX_EXACT_MS, "EVIDENCE_LIMIT", "Exact intervals cover at most 10 seconds")
+    elif state is None and kind != "contact_sheet":
         require(end - start <= MAX_LOCAL_MS, "EVIDENCE_LIMIT", "Local intervals cover at most 60 seconds")
+    if kind == "contact_sheet" and not exact:
+        require(item["step_ms"] >= 500, "EVIDENCE_LIMIT", "Use exact detail for frame steps below 500 ms")
     if kind in {"word_transcript", "event_list", "audio_metrics"}:
         metadata = {"selection": "intersecting_half_open_intervals"}
         if stream is not None:
@@ -116,20 +125,34 @@ def evidence_item(project, state, item, root, allow_media, cache, asr):
         filename = f"{key}.json"
         if state is not None:
             rows = list(rows_for(project, state, source, kind, start, end, stream))
+            if kind == "event_list" and stream is not None:
+                rows = [row for row in rows if row.get("stream_index", stream) == stream]
         elif kind == "word_transcript":
             rows, backend = asr.rows(entry, stream, start, end)
             metadata.update(asr=backend, word_times="estimated")
         elif kind == "audio_metrics":
-            rows = local_audio_metrics(cache, entry, stream, start, end)
+            window = EXACT_AUDIO_WINDOW_MS if exact else 250
+            rows = local_audio_metrics(cache, entry, stream, start, end, window)
+            metadata["window_ms"] = window
         else:
             video = next((row for row in entry["metadata"]["streams"] if row["kind"] == "video"), None)
             rows = []
-            if video:
+            if exact and video:
+                rows.extend(visual_changes(cache, entry, video["stream_index"], start, end))
+            elif video:
                 index = video["stream_index"]
                 _, changes = cache.json("visual", ["scenes-4fps-035-v1", entry["fingerprint"], start, end, index],
                                         lambda: scenes(entry, index, start, end))
                 rows = [{"type": "scene_change", "timestamp_ms": stamp, "detector": "ffmpeg_scene_4fps_0.35"}
                         for stamp in changes if start <= stamp < end]
+            audio_index = stream if stream is not None else (selected[0] if selected else None)
+            if audio_index is not None:
+                window = EXACT_AUDIO_WINDOW_MS if exact else 250
+                minimum = EXACT_PAUSE_MS if exact else 500
+                windows = local_audio_metrics(cache, entry, audio_index, start, end, window)
+                rows.extend(silence_events(windows, end, audio_index, minimum=minimum, window_ms=window))
+            rows.sort(key=lambda row: row.get("timestamp_ms", row.get("start_ms")))
+            metadata["interpretation"] = "Technical cues for review; silence uses mono RMS below -50 dBFS"
         write_json(root / filename, rows)
         result.update(files=[filename], metadata=metadata)
         if kind == "audio_metrics":
@@ -177,7 +200,12 @@ def evidence(project, request, allow_media=False, *, refresh=(), model=None, dev
     validate_doc(request, "evidence_request")
     require(request["project_id"] == project.id, "WRONG_PROJECT", f"Expected project_id {project.id}")
     state = project.analysis(request["analysis_id"]) if "analysis_id" in request else None
-    if state is None:
+    exact = request.get("detail") == "exact"
+    if exact:
+        require(state is None, "EVIDENCE_DETAIL", "Omit analysis_id to measure exact evidence directly")
+        duration = sum(max(0, item["end_ms"] - item["start_ms"]) for item in request["items"])
+        require(duration <= MAX_EXACT_BATCH_MS, "EVIDENCE_LIMIT", "Exact batch covers at most 60 seconds")
+    elif state is None:
         duration = sum(max(0, item["end_ms"] - item["start_ms"]) for item in request["items"]
                        if item["type"] not in {"frame", "contact_sheet"})
         require(duration <= MAX_LOCAL_BATCH_MS, "EVIDENCE_LIMIT", "Local batch covers at most 300 seconds")
@@ -209,9 +237,10 @@ def evidence(project, request, allow_media=False, *, refresh=(), model=None, dev
         results, size = [], 0
         for item in request["items"]:
             try:
-                result = evidence_item(project, state, item, stage, allow_media, cache, asr)
-                size += sum((stage / file).stat().st_size for file in result["files"])
-                require(size <= 128 * 1024**2, "EVIDENCE_LIMIT", "Evidence response exceeds 128 MiB")
+                result = evidence_item(project, state, item, stage, allow_media, cache, asr, exact)
+                item_size = sum((stage / file).stat().st_size for file in result["files"])
+                require(size + item_size <= 128 * 1024**2, "EVIDENCE_LIMIT", "Evidence response exceeds 128 MiB")
+                size += item_size
             except CutonautError as error:
                 result = {key: item[key] for key in ("id", "source_id", "start_ms", "end_ms")}
                 result.update(time_space="SOURCE", status="failed" if error.exit_code == 3 else "refused",
@@ -221,7 +250,7 @@ def evidence(project, request, allow_media=False, *, refresh=(), model=None, dev
         for file in stage.iterdir():
             if file.name not in known:
                 file.unlink()
-        response = {key: request[key] for key in ("protocol_version", "project_id", "analysis_id", "request_id")
+        response = {key: request[key] for key in ("protocol_version", "project_id", "analysis_id", "request_id", "detail")
                     if key in request}
         response.update(kind="evidence_response", items=results)
         validate_doc(response, "evidence_response")

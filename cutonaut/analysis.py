@@ -27,8 +27,8 @@ def decode_audio(entry, stream, start, end, path):
     return np.fromfile(path, dtype="<f4")
 
 
-def audio_windows(signal, start, end):
-    step = AUDIO_RATE // 4
+def audio_windows(signal, start, end, window_ms=250):
+    step = AUDIO_RATE * window_ms // 1000
     rows = []
     for offset in range(0, len(signal), step):
         samples = signal[offset:offset + step]
@@ -118,14 +118,16 @@ def verify_asr(model, device, allow_cpu_fallback=False):
         transcriber.close()
 
 
-def transcript_rows(segments, base, start, end, entry, stream):
+def transcript_rows(segments, base, start, end, entry, stream, *, clamp_to_range=False):
+    first = start if clamp_to_range else 0
+    last = min(end, entry["metadata"]["duration_ms"]) if clamp_to_range else entry["metadata"]["duration_ms"]
     records = []
     for segment in segments:
         words = []
         for word in segment["words"] or ():
             low, high = (base + round(value * 1000) for value in (word["start"], word["end"]))
             if start <= (low + high) / 2 < end:
-                words.append({"start_ms": max(0, low), "end_ms": min(entry["metadata"]["duration_ms"], high),
+                words.append({"start_ms": max(first, low), "end_ms": min(last, high),
                               "text": word["word"], "probability": word["probability"]})
         low, high = (base + round(value * 1000) for value in (segment["start"], segment["end"]))
         if words:
@@ -139,8 +141,8 @@ def transcript_rows(segments, base, start, end, entry, stream):
             continue
         source_id = entry["id"]
         records.append({"segment_id": f"seg_{digest([source_id, stream, low, high, text])[:18]}",
-                        "source_id": source_id, "stream_index": stream, "start_ms": max(0, low),
-                        "end_ms": min(entry["metadata"]["duration_ms"], high), "text": text,
+                        "source_id": source_id, "stream_index": stream, "start_ms": max(first, low),
+                        "end_ms": min(last, high), "text": text,
                         "words": words, "speaker_id": None, "avg_logprob": segment["avg_logprob"],
                         "no_speech_probability": segment["no_speech_prob"]})
     return records
@@ -157,7 +159,7 @@ def model_key(path):
     return {name: file_hash(root / name) for name in files if (root / name).is_file()}
 
 
-def silence_events(rows, end, stream, threshold=-50, minimum=500):
+def silence_events(rows, end, stream, threshold=-50, minimum=500, window_ms=250):
     silence = None
     for row in [*rows, {"start_ms": end, "rms_dbfs": 0}]:
         level = row["rms_dbfs"]
@@ -167,7 +169,7 @@ def silence_events(rows, end, stream, threshold=-50, minimum=500):
             if row["start_ms"] - silence >= minimum:
                 yield {"type": "silence", "stream_index": stream, "start_ms": silence,
                        "end_ms": row["start_ms"],
-                       "detector": f"mono_rms_250ms_below_{threshold}dBFS"}
+                       "detector": f"mono_rms_{window_ms}ms_below_{threshold}dBFS"}
             silence = None
 
 

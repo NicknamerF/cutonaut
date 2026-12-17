@@ -18,3 +18,5 @@ If the source has multiple audio streams, run `survey-audio SOURCE_ID --json` be
 Use analysis and evidence cache counters to identify repeated work. Refresh only the required feature. Check `cache info` before maintenance. Pruning analysis data may require rerunning analysis before using an old revision for evidence or export.
 
 For evidence immediately after import, use `examples local-evidence-request` and omit `analysis_id`. Request several bounded SOURCE intervals in one JSON file. Use `--allow-media` for local images and excerpts, or choose local weights and device for word timings. Read the contact sheet index for decoded frame timestamps.
+
+Use Semantic Zoom to control how much evidence you read. Start with `export` and `overview_file` for full-source navigation. Request neighboring intervals or denser sheets and clips with local `evidence` before selecting edit boundaries. Set `"detail": "exact"` for short intervals around candidate cuts and read native-frame visual cues, quiet spans and estimated word times. Verify comedic setup and payoff from the nearby dialogue and media; automated cues can miss both.

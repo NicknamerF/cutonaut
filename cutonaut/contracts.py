@@ -326,9 +326,9 @@ def edit_version(version, *, standalone=True):
 EVIDENCE = {
     "word_transcript": ({"stream_index": INDEX}, ("stream_index",)),
     "audio_metrics": ({"stream_index": INDEX}, ("stream_index",)),
-    "event_list": ({}, ()),
+    "event_list": ({"stream_index": INDEX}, ()),
     "frame": ({}, ()),
-    "contact_sheet": ({"step_ms": num(500, 30000, integer=True)}, ("step_ms",)),
+    "contact_sheet": ({"step_ms": num(20, 30000, integer=True)}, ("step_ms",)),
     "audio_excerpt": ({"stream_index": INDEX, "preset": const("review_audio")}, ("stream_index",)),
     "video_excerpt": ({"preset": enum("review_360p", "review_720p"), "stream_index": INDEX}, ()),
 }
@@ -340,7 +340,8 @@ def exchange_schema(kind):
         variants = [obj({"id": ID, "type": const(key), "source_id": ID, **INTERVAL, **params},
                         ("id", "type", "source_id", *INTERVAL, *required))
                     for key, (params, required) in EVIDENCE.items()]
-        return obj({**fields, "request_id": ID, "items": arr(one(*variants), 20, 1)},
+        return obj({**fields, "request_id": ID, "detail": enum("local", "exact"),
+                    "items": arr(one(*variants), 20, 1)},
                    ("kind", "protocol_version", "project_id", "request_id", "items"))
     if kind == "capabilities":
         del fields["analysis_id"]
@@ -363,7 +364,8 @@ def exchange_schema(kind):
                     "warnings": arr(string(1000), 20), "metadata": ANY_OBJECT},
                    ("id", "source_id", *INTERVAL, "status", "files", "time_space"))
         extra = {"request_id": ID, "items": arr(item, 20, 1)}
-        return obj({**fields, **extra}, ("kind", "protocol_version", "project_id", *extra))
+        return obj({**fields, **extra, "detail": enum("local", "exact")},
+                   ("kind", "protocol_version", "project_id", *extra))
     else:
         extra = {"plan_id": ID, "engine_version": string(30), "status": enum("success", "warning", "failed", "cancelled"),
                  "output_duration_ms": one(SPAN, const(None)), "timeline": arr(ANY_OBJECT, 3000),
@@ -444,6 +446,12 @@ def capabilities(machine, project=None):
             "audio_survey": {"command": "survey-audio", "samples_per_stream": 5, "max_sample_ms": 5000,
                              "optional_local_asr": True, "advisory_only": True},
             "transitions": ["cut", "crossfade"], "evidence": list(EVIDENCE),
+            "semantic_zoom": {"global": {"command": "export", "index": "overview_file",
+                                         "optional_media_flag": "--allow-media"},
+                              "local": {"command": "evidence", "detail": "local"},
+                              "exact": {"command": "evidence", "detail": "exact",
+                                        "audio_window_ms": 20, "minimum_pause_ms": 80,
+                                        "visual_changes": "native_frame_scene_heuristic"}},
             "local_evidence": {"requires_analysis_id": False, "optional_local_asr": True,
                                "media_requires_allow_media": True},
             "master_normalization": ["off", "two_pass"] if "loudnorm" in filters else [],
@@ -488,6 +496,9 @@ def capabilities(machine, project=None):
                         "max_reverse_source_ms": 7500, "max_expanded_items": 1800, "max_sequence_depth": 3,
                         "max_local_evidence_interval_ms": 60000, "max_local_evidence_batch_ms": 300000,
                         "max_evidence_frames_per_batch": 120, "max_evidence_items": 20,
+                        "max_overview_bins_per_source": 24, "max_overview_frames_per_source": 12,
+                        "max_exact_evidence_interval_ms": 10000, "max_exact_evidence_batch_ms": 60000,
+                        "min_contact_sheet_step_ms": {"local": 500, "exact": 20},
                         "max_sequences": 16, "audio_dsp_full_element_only": True},
         "hardware": {key: machine[key] for key in ("ffmpeg", "ffprobe", "gpus", "nvenc", "libx264",
                      "asr_installed", "cuda_devices", "cuda_compute_types") if key in machine},
