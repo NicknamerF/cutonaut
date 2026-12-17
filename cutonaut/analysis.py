@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__
+from .analysis_cache import Checkpoints
 from .asr_worker import CudaWorker, infer_model, load_model
 from .common import CutonautError, digest, notice, read_json, timestamp, write_json
 from .media import ffmpeg, media_input, seconds
@@ -157,8 +157,22 @@ def model_key(path):
     return {name: file_hash(root / name) for name in files if (root / name).is_file()}
 
 
+def silence_events(rows, end, stream, threshold=-50, minimum=500):
+    silence = None
+    for row in [*rows, {"start_ms": end, "rms_dbfs": 0}]:
+        level = row["rms_dbfs"]
+        if level is None or level < threshold:
+            silence = row["start_ms"] if silence is None else silence
+        elif silence is not None:
+            if row["start_ms"] - silence >= minimum:
+                yield {"type": "silence", "stream_index": stream, "start_ms": silence,
+                       "end_ms": row["start_ms"],
+                       "detector": f"mono_rms_250ms_below_{threshold}dBFS"}
+            silence = None
+
+
 def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
-            device="auto", language=None, prompt=None, allow_cpu_fallback=False):
+            device="auto", language=None, prompt=None, allow_cpu_fallback=False, refresh=()):
     if not skip_asr and not model:
         raise CutonautError("ASR_MODEL_REQUIRED", "Use --model to select local weights or --skip-asr", exit_code=3)
     if skip_asr and model:
@@ -181,12 +195,28 @@ def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
         for index in streams:
             stream_of(entries[0], "audio", index)
         entries = [{**entries[0], "audio_streams": list(streams)}]
-    root = project.root / "cache" / "analysis"
+    cache = Checkpoints(project, refresh)
+    root = cache.root
     chunks = {}
     transcriber = None
-    if model and any(entry["audio_streams"] for entry in entries):
+    backend = "cuda" if device == "auto" else device
+    if model and device == "auto" and allow_cpu_fallback and any(entry["audio_streams"] for entry in entries):
         transcriber = Transcriber(model, device, language, prompt, allow_cpu_fallback)
-        notice(f"ASR backend ready: {transcriber.device} ({transcriber.compute_type}).")
+        backend = transcriber.device
+
+    def recognize(entry, stream, start, end, tmp):
+        nonlocal transcriber
+        if transcriber is None:
+            transcriber = Transcriber(model, backend, language, prompt)
+            notice(f"ASR backend ready: {transcriber.device} ({transcriber.compute_type}).")
+        first = max(0, start - 5000)
+        last = min(entry["metadata"]["duration_ms"], end + 5000)
+        signal = decode_audio(entry, stream, first, last, tmp)
+        segments, detected = transcriber.transcribe(signal)
+        rows = transcript_rows(segments, first, start, end, {**entry, "id": "cached"}, stream)
+        return {"language": detected, "device": transcriber.device, "compute_type": transcriber.compute_type,
+                "rows": [{key: value for key, value in row.items() if key not in {"segment_id", "source_id"}}
+                         for row in rows]}
     asr_used = {}
     cached_count = 0
     processed_count = 0
@@ -198,60 +228,32 @@ def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
             duration = entry["metadata"]["duration_ms"]
             video = next((stream for stream in entry["metadata"]["streams"] if stream["kind"] == "video"), None)
             chunks[source] = []
-            basic_key = digest([__version__, "metrics-2", entry["fingerprint"], entry["audio_streams"], video])
-            asr_key = digest([__version__, basic_key, asr_version, model_stamp, transcriber.device, language, prompt]) if transcriber else None
             for start in range(0, duration, CHUNK_MS):
                 end = min(start + CHUNK_MS, duration)
-                metrics_path = root / "metrics" / basic_key / f"{start}.json"
-                words_path = root / "asr" / asr_key / f"{start}.json" if asr_key and entry["audio_streams"] else None
-                chunks[source].append({"start_ms": start, "end_ms": end,
-                                       "metrics": metrics_path.relative_to(root).as_posix(),
-                                       "words": words_path.relative_to(root).as_posix() if words_path else None})
-                if metrics_path.is_file() and (words_path is None or words_path.is_file()):
-                    cached_count += 1
-                    if words_path:
-                        old = read_json(words_path, 32 * 1024**2)
-                        for row in old["tracks"].values():
-                            asr_used[row["device"]] = row["compute_type"]
-                    continue
-                processed_count += 1
+                scope = [entry["fingerprint"], start, end]
+                part = {"start_ms": start, "end_ms": end, "audio": {}, "transcripts": {}, "visual": None}
+                chunks[source].append(part)
+                before = sum(row["misses"] for row in cache.stats.values())
                 with tempfile.TemporaryDirectory(prefix="analysis-", dir=project.root / "cache") as work:
                     tmp = Path(work) / "audio.f32"
-                    if not metrics_path.is_file():
-                        metrics = {"audio": {}, "events": []}
-                        for stream in entry["audio_streams"]:
-                            signal = decode_audio(entry, stream, start, end, tmp)
-                            rows = audio_windows(signal, start, end)
-                            metrics["audio"][str(stream)] = rows
-                            silence = None
-                            for row in [*rows, {"start_ms": end, "rms_dbfs": 0}]:
-                                peak = row["rms_dbfs"]
-                                if peak is None or peak < -50:
-                                    silence = row["start_ms"] if silence is None else silence
-                                elif silence is not None:
-                                    if row["start_ms"] - silence >= 500:
-                                        metrics["events"].append({"type": "silence", "stream_index": stream,
-                                                                  "start_ms": silence, "end_ms": row["start_ms"],
-                                                                  "detector": "mono_rms_250ms_below_-50dBFS"})
-                                    silence = None
-                        if video:
-                            for stamp in scenes(entry, video["stream_index"], start, end):
-                                metrics["events"].append({"type": "scene_change", "timestamp_ms": stamp,
-                                                          "detector": "ffmpeg_scene_4fps_0.35"})
-                        project.assert_stable()
-                        write_json(metrics_path, metrics)
-                    if words_path is not None and not words_path.is_file():
-                        tracks = {}
-                        for stream in entry["audio_streams"]:
-                            first, last = max(0, start - 5000), min(duration, end + 5000)
-                            signal = decode_audio(entry, stream, first, last, tmp)
-                            segments, detected = transcriber.transcribe(signal)
-                            tracks[str(stream)] = {"language": detected, "device": transcriber.device,
-                                                   "compute_type": transcriber.compute_type,
-                                                   "rows": transcript_rows(segments, first, start, end, entry, stream)}
-                            asr_used[transcriber.device] = transcriber.compute_type
-                        project.assert_stable()
-                        write_json(words_path, {"tracks": tracks})
+                    if video:
+                        index = video["stream_index"]
+                        part["visual"], _ = cache.json("visual", ["scenes-4fps-035-v1", *scope, index],
+                                                       lambda: scenes(entry, index, start, end))
+                    for stream in entry["audio_streams"]:
+                        part["audio"][str(stream)], _ = cache.json(
+                            "audio", ["mono-16k-250ms-v1", *scope, stream],
+                            lambda: audio_windows(decode_audio(entry, stream, start, end, tmp), start, end))
+                        if model:
+                            key = ["whisper-overlap-5s-v1", *scope, duration, stream, asr_version, model_stamp,
+                                   backend, language, prompt]
+                            part["transcripts"][str(stream)], result = cache.json(
+                                "asr", key, lambda: recognize(entry, stream, start, end, tmp))
+                            asr_used[result["device"]] = result["compute_type"]
+                if before == sum(row["misses"] for row in cache.stats.values()):
+                    cached_count += 1
+                    continue
+                processed_count += 1
                 processed_ms += end - start
                 elapsed = time.monotonic() - started
                 factor = elapsed * 1000 / processed_ms
@@ -294,8 +296,49 @@ def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
     write_json(root / "manifests" / f"a_{key}.json", revision)
     elapsed = time.monotonic() - started
     return {"analysis_id": revision["analysis_id"], "features": features, "cached_chunks": cached_count,
+            "cache": dict(cache.stats),
             "processed_chunks": processed_count, "processed_media_ms": processed_ms, "elapsed_s": round(elapsed, 3),
             "rtf": round(elapsed * 1000 / processed_ms, 5) if processed_ms else None}
+
+
+def read_checkpoint(root, name):
+    path = root / name
+    if not path.is_file():
+        raise CutonautError("ANALYSIS_CACHE_MISSING", "Analysis data was removed. Run analyze again.")
+    data = read_json(path, 32 * 1024**2)
+    if len(path.stem) == 64 and digest(data) != path.stem:
+        raise CutonautError("ANALYSIS_CACHE_INVALID", "Analysis data is incompatible. Run analyze again.")
+    return data
+
+
+def checkpoint_rows(root, part, source, kind, stream):
+    if "metrics" in part:  # Existing analysis revisions remain readable.
+        name = part["words"] if kind == "word_transcript" else part["metrics"]
+        if not name:
+            return []
+        doc = read_checkpoint(root, name)
+        if kind == "word_transcript":
+            return doc["tracks"].get(str(stream), {"rows": []})["rows"]
+        if kind == "audio_metrics":
+            return doc["audio"].get(str(stream), [])
+        return doc["events"]
+    if kind == "word_transcript":
+        name = part["transcripts"].get(str(stream))
+        if not name:
+            return []
+        rows = read_checkpoint(root, name)["rows"]
+        return [{**row, "source_id": source, "segment_id": "seg_" + digest(
+            [source, stream, row["start_ms"], row["end_ms"], row["text"]])[:18]} for row in rows]
+    if kind == "audio_metrics":
+        name = part["audio"].get(str(stream))
+        return read_checkpoint(root, name) if name else []
+    rows = []
+    for index, name in part["audio"].items():
+        rows.extend(silence_events(read_checkpoint(root, name), part["end_ms"], int(index)))
+    if part["visual"]:
+        rows.extend({"type": "scene_change", "timestamp_ms": stamp, "detector": "ffmpeg_scene_4fps_0.35"}
+                    for stamp in read_checkpoint(root, part["visual"]))
+    return rows
 
 
 def rows_for(project, state, source, kind, start, end, stream=None):
@@ -304,16 +347,7 @@ def rows_for(project, state, source, kind, start, end, stream=None):
     for part in state["chunks"].get(source, []):
         if part["end_ms"] + 5000 <= start or part["start_ms"] - 5000 >= end:
             continue
-        name = part["words"] if kind == "word_transcript" else part["metrics"]
-        if not name or not (root / name).is_file():
-            continue
-        doc = read_json(root / name, 32 * 1024**2)
-        if kind == "word_transcript":
-            rows = doc["tracks"].get(str(stream), {"rows": []})["rows"]
-        elif kind == "audio_metrics":
-            rows = doc["audio"].get(str(stream), [])
-        else:
-            rows = doc["events"]
+        rows = checkpoint_rows(root, part, source, kind, stream)
         for row in rows:
             if "timestamp_ms" in row:
                 if start <= row["timestamp_ms"] < end:

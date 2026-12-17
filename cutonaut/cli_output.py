@@ -91,7 +91,7 @@ def compact_result(args, result):
                 "capabilities_file": str(root / "capabilities.json"), "schema_file": str(root / "edit-plan.schema.json")}
     if name == "evidence":
         response = result["response"]
-        return {"package": result["package"],
+        return {"package": result["package"], "cache": result["cache"],
                 "response_file": str(Path(result["package"]) / "evidence_response.json"),
                 **pick(response, "project_id", "analysis_id", "request_id"),
                 "items": [pick(item, "id", "status", "files", "warnings") for item in response["items"]]}

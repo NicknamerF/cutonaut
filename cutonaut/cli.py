@@ -9,6 +9,7 @@ from shutil import which
 from pathlib import Path
 
 from . import __version__
+from .analysis_cache import CACHE_GROUPS, cache_inventory
 from .asr_environment import MODEL_REPOS, cached_models, local_model, missing_model_files, model_cache, prepare_model
 from .common import CutonautError, atomic_text, digest, notice, publication, read_json, write_json
 from .cli_output import check_result_options, collection_options, compact_result, field_option
@@ -101,6 +102,7 @@ def parser(machine_mode=False):
     task.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     task.add_argument("--language", help="language code, e.g. ru; autodetection by default")
     task.add_argument("--prompt", help="local vocabulary hint passed to ASR")
+    task.add_argument("--refresh", choices=("visual", "audio", "asr"), action="append", default=[])
     task.add_argument("--skip-asr", action="store_true", help="measure audio and scenes without ASR")
     task.add_argument("--require-asr", action="store_true", help="fail if a local ASR engine and model cannot be used")
     survey = command("survey-audio", "Sample every audio stream of a registered source.")
@@ -114,6 +116,11 @@ def parser(machine_mode=False):
     export.add_argument("--protocol", choices=VERSIONS, default="1.1")
     request = command("evidence", "Answer a bounded evidence request using local project data.")
     request.add_argument("request", type=Path)
+    request.add_argument("--refresh", choices=("frames", "local"), action="append", default=[])
+    cache = command("cache", "Inspect or prune project analytics and validation checkpoints.")
+    cache.add_argument("action", choices=("info", "prune"))
+    cache.add_argument("--group", choices=tuple(CACHE_GROUPS))
+    cache.add_argument("--max-bytes", type=int, help="byte budget for prune (zero clears selected groups)")
     request.add_argument("--allow-media", action="store_true", help="permit local thumbnails and media excerpts")
     field_option(command("capabilities", "Return the supported operations and hardware profile."))
     for name in ("validate", "compile", "preview", "render"):
@@ -270,6 +277,11 @@ def execute(args):
             if path.suffix.lower() == ".json":
                 return read_json(path, 64 * 1024**2)
             return summarize(probe(path))
+        if name == "cache":
+            if ((args.action == "prune") != (args.max_bytes is not None) or
+                    (args.max_bytes is not None and args.max_bytes < 0)):
+                raise CutonautError("CLI_ARGUMENTS", "Cache prune requires nonnegative --max-bytes")
+            return cache_inventory(project, args.group, args.max_bytes)
         if name == "survey-audio":
             from .survey import survey_audio
             return survey_audio(project, args.source_id, model=args.model, device=args.device,
@@ -295,7 +307,7 @@ def execute(args):
                     notice("Local Faster Whisper or weights unavailable. Running audio/scene analysis without transcription.")
             result = analyze(project, sources=args.source or ids or None, streams=args.stream, model=model,
                              skip_asr=skip, device=args.device, language=args.language, prompt=args.prompt,
-                             allow_cpu_fallback=args.allow_cpu_fallback)
+                             allow_cpu_fallback=args.allow_cpu_fallback, refresh=args.refresh)
             if not args.full:
                 manifest = project.root / "cache" / "analysis" / "manifests" / (result["analysis_id"] + ".json")
                 result.update(project_id=project.id, manifest_file=str(manifest))
@@ -304,7 +316,7 @@ def execute(args):
             from .exchange import evidence, export_package
             if name == "export":
                 return export_package(project, args.analysis_id or latest_analysis(project), args.protocol)
-            return evidence(project, read_json(args.request), args.allow_media)
+            return evidence(project, read_json(args.request), args.allow_media, refresh=args.refresh)
         from .timeline import compile_plan
         plan = read_json(args.plan or Path("edit_plan.json"))
         timeline = compile_plan(project, plan)

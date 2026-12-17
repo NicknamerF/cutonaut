@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from .analysis import rows_for
+from .analysis_cache import Checkpoints
 from .common import CutonautError, atomic_text, identifier, publication, stable_json, timestamp, write_json
 from .contracts import capabilities, edit_version, validate_doc
 from .media import ffmpeg, hardware, media_input, seconds
@@ -86,7 +87,7 @@ def export_package(project, analysis_id, version):
             "total_bytes": sum(file.stat().st_size for file in root.rglob("*") if file.is_file())}
 
 
-def evidence_item(project, state, item, root, allow_media):
+def evidence_item(project, state, item, root, allow_media, cache):
     key, source = identifier(item["id"]), item["source_id"]
     start, end = item["start_ms"], item["end_ms"]
     entry = project.resource(source, ("source",))
@@ -110,8 +111,10 @@ def evidence_item(project, state, item, root, allow_media):
         if kind == "audio_metrics":
             from .audio import loudness
             try:
-                metrics = loudness([*media_input(entry["path"], start), "-map", f"0:{stream}"],
-                                   f"aresample=48000:async=1:first_pts=0,apad,atrim=duration={seconds(end-start)}")
+                _, metrics = cache.json(
+                    "local", ["ebu-r128-v1", entry["fingerprint"], stream, start, end],
+                    lambda: loudness([*media_input(entry["path"], start), "-map", f"0:{stream}"],
+                                     f"aresample=48000:async=1:first_pts=0,apad,atrim=duration={seconds(end-start)}"))
                 result["metadata"]["range_loudness_ebu_r128"] = metrics
             except CutonautError as error:
                 result["status"] = "partial"
@@ -120,7 +123,7 @@ def evidence_item(project, state, item, root, allow_media):
     if not allow_media:
         return {**result, "status": "refused", "warnings": ["Local media extraction requires --allow-media"]}
     if kind == "contact_sheet":
-        stream_of(entry, "video")
+        video_index = stream_of(entry, "video")["stream_index"]
         step = item["step_ms"]
         stamps = list(range(start, end, step))
         require(len(stamps) <= 60, "EVIDENCE_LIMIT", "Contact sheet cannot contain more than 60 frames")
@@ -129,11 +132,15 @@ def evidence_item(project, state, item, root, allow_media):
         rows = (len(stamps) + cols - 1) // cols
         fps = f"1000/{step}"
         duration = seconds(end-start)
-        ffmpeg([*media_input(entry["path"], start), "-map", "0:v:0", "-an", "-vf",
-                f"trim=duration={duration},setpts=PTS-STARTPTS,fps={fps}:start_time=0:eof_action=pass,"
-                f"scale=200:-2,pad=200:130:(ow-iw)/2:(oh-ih)/2,tile={cols}x{rows}",
-                "-frames:v", "1", "-threads", "1", "-update", "1", root / filename])
-        require((root / filename).is_file(), "EVIDENCE_EMPTY", "No decoded frame in requested interval")
+        def extract(path):
+            ffmpeg([*media_input(entry["path"], start), "-map", f"0:{video_index}", "-an", "-vf",
+                    f"trim=duration={duration},setpts=PTS-STARTPTS,fps={fps}:start_time=0:eof_action=pass,"
+                    f"scale=200:130:force_original_aspect_ratio=decrease,pad=200:130:(ow-iw)/2:(oh-ih)/2,"
+                    f"tile={cols}x{rows}", "-frames:v", "1", "-threads", "1", "-update", "1", path])
+            require(path.is_file(), "EVIDENCE_EMPTY", "No decoded frame in requested interval")
+
+        cache.image(["contact-sheet-v1", entry["fingerprint"], video_index, start, end, step],
+                    root / filename, extract)
         index = f"{key}-index.json"
         write_json(root / index, [{"cell": i, "requested_source_ms": stamp} for i, stamp in enumerate(stamps)])
         return {**result, "files": [filename, index], "metadata": {"timing": "nominal sampling, see index"}}
@@ -154,7 +161,8 @@ def evidence_item(project, state, item, root, allow_media):
     return {**result, "files": [filename], "metadata": {"source_range_ms": [start, end]}}
 
 
-def evidence(project, request, allow_media=False):
+def evidence(project, request, allow_media=False, *, refresh=()):
+    cache = Checkpoints(project, refresh)
     validate_doc(request, "evidence_request")
     state = project.bind(request)
     request_id = identifier(request["request_id"])
@@ -179,7 +187,7 @@ def evidence(project, request, allow_media=False):
         results, size = [], 0
         for item in request["items"]:
             try:
-                result = evidence_item(project, state, item, stage, allow_media)
+                result = evidence_item(project, state, item, stage, allow_media, cache)
                 size += sum((stage / file).stat().st_size for file in result["files"])
                 require(size <= 128 * 1024**2, "EVIDENCE_LIMIT", "Evidence response exceeds 128 MiB")
             except CutonautError as error:
@@ -198,4 +206,4 @@ def evidence(project, request, allow_media=False):
         with publication(root, "publish evidence bundle"):
             write_json(stage / "evidence_response.json", response)
             stage.rename(root)
-    return {"package": str(root), "response": response}
+    return {"package": str(root), "response": response, "cache": dict(cache.stats)}

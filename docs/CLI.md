@@ -82,3 +82,9 @@ cutonaut capabilities --fields features.composition.video_effects --json
 ### Audio survey
 
 `survey-audio SOURCE_ID [--model DIR] [--device auto|cuda|cpu] [--language CODE] [--allow-cpu-fallback]` samples all registered audio streams across the source. It reports mono RMS and peaks in dBFS and the fraction below −50 dBFS. An exact mono match in sampled intervals is a duplicate candidate. Speech examples require explicit local weights. Review the report and choose streams independently for ASR and the mix.
+
+### Analytics cache maintenance
+
+`cache info [--group GROUP]` tallies derived files. `cache prune [--group GROUP] --max-bytes N` evicts oldest writes within the chosen groups, or across all managed groups when omitted. Groups are `visual`, `audio`, `asr`, `frames`, `local`, `validation` and legacy `metrics`. Analysis IDs and exported bundles survive eviction. Analysis-backed evidence or export reports a missing checkpoint when referenced data has been pruned. Rerun the same analysis to regenerate it and use the returned ID. Refresh is repeatable and applies only to requested computations.
+
+Source SHA-256 permits identical content to reuse source-independent checkpoints within the same project. Projects keep separate cache roots to preserve ownership, retention and locking boundaries. Validation details and exported evidence bundles remain project-specific.
