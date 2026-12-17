@@ -1,10 +1,48 @@
+[English](README.md) | [Русский](README.ru.md)
+
 # Cutonaut
 
-Локальный CLI для монтажа видео по JSON. Cutonaut регистрирует медиа, извлекает измерения и транскрипцию, исполняет монтажный план и проверяет готовый MP4. Пакеты анализа и планы можно передавать между Cutonaut и внешним редактором или агентом по Cutonaut Edit Protocol (CEP).
+The open-source video editing engine built for AI agents.
 
-## Установка на Windows
+**AI directs. Your hardware renders.**
 
-Нужны 64-битные Python 3.11 или новее и сборка FFmpeg с `ffmpeg.exe`, `ffprobe.exe`, `libx264`, `drawtext` и `loudnorm` в PATH. Для эффекта pitch shift нужен фильтр `rubberband`. Для CUDA ASR установите совместимые библиотеки CUDA 12 (cuBLAS) и cuDNN 9, добавьте папки с DLL в PATH перед запуском. Для NVENC нужен драйвер NVIDIA с поддержкой используемой сборки FFmpeg.
+## Overview
+
+Cutonaut registers media, analyzes footage and audio, optionally transcribes speech, and renders a validated JSON edit plan to MP4. An external AI agent makes editorial decisions. Cutonaut executes them locally and reports the result.
+
+- **Agent-first.** Machine-readable output and diagnostics let agents run the edit and revise it.
+- **Local-first.** Media processing, optional speech recognition, and rendering run on your machine.
+- **CLI-first.** The workflow runs in a terminal without a graphical interface.
+- **Declarative-first.** A versioned JSON plan describes the edit using registered media IDs.
+- **Non-destructive.** Source media stays intact. Renders and plan revisions are separate artifacts.
+- **Model-independent.** Any external agent that can work with CEP can prepare the plan. No specific LLM or provider is required.
+- **Minimal manual work.** Provide the media and editing brief. An agent with terminal access can handle analysis, validation, previews, and rendering.
+
+## Key Features
+
+- Local media registry with fingerprints and analysis revisions.
+- Scene-change detection, audio measurements, and optional word-level transcription with Faster Whisper.
+- Analysis packages and targeted evidence requests for transcripts, measurements, contact sheets, and short excerpts. Media excerpts require explicit permission on the CLI.
+- Range previews, final MP4 renders, and render reports that an agent can use to revise the edit.
+
+## How It Works
+
+Cutonaut analyzes registered media and exports a package. The agent uses the package and the editing brief to write an edit plan. Cutonaut validates and compiles the plan before rendering. The agent can review the preview and report and submit a revised plan.
+
+```mermaid
+flowchart LR
+    A["Media and brief"] --> B["Local analysis"]
+    B --> C["Analysis package"]
+    C --> D["External agent"]
+    D --> E["JSON edit plan"]
+    E --> F["Local validation and render"]
+    F --> G["Preview, MP4, and report"]
+    G -.-> D
+```
+
+## Installation
+
+Install with Python 3.11. See the hardware requirements below for FFmpeg and GPU setup.
 
 ```powershell
 py -3.11 -m venv .venv
@@ -13,23 +51,17 @@ $cutonaut = ".\.venv\Scripts\cutonaut.exe"
 & $cutonaut doctor --json
 ```
 
-Для монтажа и измерений можно установить `.` без дополнения `asr`. Для Python новее 3.11 используйте `pip install ".[asr,test]"` без файла ограничений для Windows 3.11. `doctor` пробует оба кодировщика и отдельно показывает, видит ли CTranslate2 CUDA. Явный выбор `--encoder cpu` или `--device cpu` полностью исключает соответствующее GPU-ускорение. При автоматическом выборе переключение на CPU сопровождается сообщением в stderr.
+For editing and measurements without speech recognition, install `.` without the `asr` extra. On newer Python versions, use `pip install ".[asr,test]"` without the Windows 3.11 constraints file.
 
-`doctor --test-asr --model DIR --device cuda --json` запускает короткий тест распознавания и проверяет загрузку библиотек вместе с моделью. Требования к DLL и варианты их установки описаны в документации [Faster Whisper](https://github.com/SYSTRAN/faster-whisper#gpu).
+## Quick Start
 
-Для установки проверенных Windows-библиотек в виртуальное окружение используйте `pip install -c requirements-win311.txt ".[asr,cuda,test]"`. Дополнение `cuda` загружает примерно 1,3 ГБ библиотек NVIDIA. Папки NVIDIA из виртуального окружения определяются автоматически. Для DLL в отдельных каталогах укажите пути через `CUTONAUT_CUDA_DLL_DIRS`, разделив их точкой с запятой.
-
-Для распознавания подготовьте локальный каталог модели Faster Whisper в формате CTranslate2 с `model.bin`, `config.json`, `tokenizer.json` и словарём модели. Подойдут, например, мультиязычные [faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) или [faster-whisper-large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo). Передайте каталог через `--model` или `CUTONAUT_ASR_MODEL`. Cutonaut также ищет готовые модели в локальном кеше Hugging Face. Исходные записи остаются на компьютере, распознавание использует только локальные веса.
-
-## Первый монтаж
-
-Демонстрация создаёт короткую синтетическую запись, анализ, план, предпросмотр, итоговый MP4 и отчёт.
+The demo creates synthetic footage, an analysis package, a plan, a preview, a final MP4, a render report, and a separate keyframe demo.
 
 ```powershell
 .\.venv\Scripts\python.exe examples\demo.py cutonaut-demo
 ```
 
-Для своей записи агент может выполнить полный цикл через терминал. В режиме ручного прокси передайте внешнему редактору каталог, возвращённый `export`, и сохраните его ответ как `edit_plan.json`.
+For your own footage, follow the cycle below. Save the agent's response as `edit_plan.json` before running `validate`.
 
 ```powershell
 & $cutonaut -p "Мой проект" analyze --input "D:\Видео\Встреча друзей.mp4" --language ru --require-asr --json
@@ -39,18 +71,62 @@ $cutonaut = ".\.venv\Scripts\cutonaut.exe"
 & $cutonaut -p "Мой проект" render edit_plan.json --json
 ```
 
-Укажите границы preview внутри смонтированной длительности или опустите их для всего ролика. `analyze --require-asr` завершается ошибкой, если нет локальных весов или необходимых зависимостей. Без этого флага команда может продолжить анализ звука и сцен и укажет в результате статус транскрипции. `analyze --skip-asr` явно выбирает монтаж без распознавания.
+Choose preview bounds within the edited duration or omit them to preview the entire cut. `analyze --require-asr` fails if local weights or dependencies are missing. Without that flag, analysis can continue with audio and scene measurements and report transcription status. Use `analyze --skip-asr` to explicitly skip recognition.
 
-Для следующей версии сохраните полный новый план с новым `plan_id` и `parent_plan_id` предыдущей сохранённой ревизии. Используйте тот же `analysis_id`. Менять файлы транскрипции не требуется.
+## AI Agent Integration
 
-После переименования открывайте существующие проекты командой `cutonaut -p PROJECT status --json`. Планы, кеш и идентификаторы используются в прежнем виде. Подробности совместимости приведены в [документации CEP](docs/PROTOCOL.md#совместимость-после-переименования).
+With terminal access, an agent can run the CLI directly and read JSON results or errors from stdout. In a manual handoff, send the agent the directory returned by `export` and save its reply as an edit plan. An external service receives the files you share with it. Review exported transcripts and evidence before sharing them.
 
-## Документация
+For a revision, save a complete new plan with a new `plan_id` and set `parent_plan_id` to the previous saved plan's ID. Reuse the same `analysis_id`. The transcript files stay as they are.
 
-- [CLI](docs/CLI.md)
-- [Протокол и возможности](docs/PROTOCOL.md)
-- [Сценарий автономного агента](AGENT_GUIDE.md)
-- [Разработка](AGENTS.md)
-- [Фактический статус реализации и проверок](IMPLEMENTATION_STATUS.md)
+See the [agent workflow](AGENT_GUIDE.md) and [CLI reference](docs/CLI.md).
 
-Тесты запускаются командой `.\.venv\Scripts\python.exe -m pytest -q`. Для схем используйте `python -m cutonaut.contracts`.
+## JSON Editing Protocol
+
+Cutonaut Edit Protocol (CEP) defines analysis manifests, capabilities, edit plans, evidence requests and responses, and render reports. The engine compiles CEP 1.0, 1.1, and 1.2 into a common timeline model. Plans refer to registered media IDs and use integer milliseconds at the protocol boundary. The installed engine's capabilities determine which operations are available.
+
+See the [protocol guide](docs/PROTOCOL.md), [edit plan schema](cutonaut/schemas/edit-plan.schema.json), [basic plan](examples/edit_plan.json), and [keyframe plan](examples/keyframes.json).
+
+Open projects created before the rename with `cutonaut -p PROJECT status --json`. See the [migration notes](docs/PROTOCOL.md#совместимость-после-переименования).
+
+## Supported Editing Operations
+
+- Cuts, reordering, cropping, zoom, fades, and video retiming with freeze, reverse, and speed ramps.
+- Layered video, images, solids, and text. Keyframes for geometry, opacity, masks, and supported effects. Rectangular and elliptical masks with feathering.
+- Crossfade, wipe, slide, push, and RGB blend modes. Color grading, exposure, Cube LUTs, static corner pin, Gaussian blur, and directional blur.
+- Text spans, timed word highlighting, and numeric counters.
+- Independent audio tracks, J/L cuts, gain and pan automation, bus ducking, EQ, light denoising, compression, delay, reverb, and pitch shift where supported.
+- Nested sequences, chapters, SRT/VTT sidecars, stills, and pre-master WAV stems.
+
+Availability depends on the CEP version and FFmpeg build. See [implementation status](IMPLEMENTATION_STATUS.md) for verified coverage.
+
+## Hardware Requirements
+
+Use 64-bit Python 3.11 or later and put `ffmpeg.exe` and `ffprobe.exe` on PATH. The FFmpeg build needs `libx264`, `drawtext`, and `loudnorm`. Pitch shift requires `rubberband`. NVENC requires a compatible NVIDIA driver.
+
+`doctor` probes both encoders and reports CTranslate2 CUDA availability. Use `--encoder cpu` or `--device cpu` to select CPU encoding or recognition. Automatic selection reports fallback on stderr.
+
+CUDA ASR requires CUDA 12 cuBLAS and cuDNN 9. Use `pip install -c requirements-win311.txt ".[asr,cuda,test]"` to install about 1.3 GB of NVIDIA libraries in the virtual environment. For other DLL locations, use a semicolon-separated list in `CUTONAUT_CUDA_DLL_DIRS`. Check the model and libraries with `doctor --test-asr --model DIR --device cuda --json`. See [Faster Whisper GPU setup](https://github.com/SYSTRAN/faster-whisper#gpu).
+
+ASR needs local CTranslate2 weights with `model.bin`, `config.json`, `tokenizer.json`, and a vocabulary. Examples include [faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) and [faster-whisper-large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo). Set `--model` or `CUTONAUT_ASR_MODEL`. Cutonaut also checks the local Hugging Face cache.
+
+## Current Limitations
+
+The main video output is H.264 in MP4. Audio retiming supports positive constant rates per segment. Transcription timestamps are estimates. Editable transcripts and automatic subtitle assembly from ASR are unavailable. The new animation path has yet to be benchmarked at 4K. See [implementation status](IMPLEMENTATION_STATUS.md).
+
+## Roadmap
+
+The [specification](Cutonaut_SPEC.md) describes proposed work on optical-flow frame sampling, stabilization, polygon and matte masks, color scopes, HDR tone mapping, and multicamera synchronization. These proposals have no release dates.
+
+## Contributing
+
+Follow the [development guidelines](AGENTS.md). Update both README files together when functionality changes. Run the tests and regenerate schemas when changing the command registry.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m cutonaut.contracts
+```
+
+## License
+
+This repository currently has no published license. Open-source licensing terms are pending.
