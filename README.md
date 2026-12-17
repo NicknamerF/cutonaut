@@ -71,9 +71,13 @@ For your own footage, follow the cycle below. Save the agent's response as `edit
 & $cutonaut -p "Мой проект" render edit_plan.json --json
 ```
 
+Operational commands return compact JSON summaries. With `--json`, read the artifact paths in the reply or use field selection and pagination. Add `--full` to recover the previous detailed response. See [CLI output and pagination](docs/CLI.md).
+
 Choose preview bounds within the edited duration or omit them to preview the entire cut. `analyze --require-asr` fails if local weights or dependencies are missing. Without that flag, analysis can continue with audio and scene measurements and report transcription status. Use `analyze --skip-asr` to explicitly skip recognition.
 
 On Windows, new render and preview files, delivery sidecars, and evidence bundles inherit permissions from their destination. Each render file is published by an atomic rename. The evidence bundle is renamed as a directory. With `--json`, destination creation and publication failures use the `OUTPUT_PUBLICATION` diagnostic. A render can leave files that were already published before a later file failed.
+
+Project commands use OS locks on `.cutonaut.lock` and the legacy `.crabcut.lock` so older installations can safely share a project. Both files are kept between commands.
 
 ## AI Agent Integration
 
@@ -83,11 +87,24 @@ For a revision, save a complete new plan with a new `plan_id` and set `parent_pl
 
 See the [agent workflow](AGENT_GUIDE.md) and [CLI reference](docs/CLI.md).
 
+After installing the wheel into a Python environment whose scripts directory is on PATH, run these commands from any folder with recordings.
+
+```text
+cutonaut guide
+cutonaut capabilities --json
+cutonaut schema edit-plan
+cutonaut examples
+cutonaut examples edit-plan
+```
+
+For Codex, copy the [Cutonaut skill](skills/cutonaut/SKILL.md) to `$HOME/.agents/skills/cutonaut/SKILL.md` for use across working directories. Invoke `$cutonaut` in Codex CLI or select it from the skill picker. Restart Codex if the skill does not appear. [Codex documentation](https://learn.chatgpt.com/docs/build-skills).
+
+
 ## JSON Editing Protocol
 
 Cutonaut Edit Protocol (CEP) defines analysis manifests, capabilities, edit plans, evidence requests and responses, and render reports. The engine compiles CEP 1.0, 1.1, and 1.2 into a common timeline model. Plans refer to registered media IDs and use integer milliseconds at the protocol boundary. The installed engine's capabilities determine which operations are available.
 
-See the [protocol guide](docs/PROTOCOL.md), [edit plan schema](cutonaut/schemas/edit-plan.schema.json), [basic plan](examples/edit_plan.json), and [keyframe plan](examples/keyframes.json).
+See the [protocol guide](docs/PROTOCOL.md), [edit plan schema](cutonaut/schemas/edit-plan.schema.json), [basic plan](cutonaut/examples/edit_plan.json), and [keyframe plan](cutonaut/examples/keyframes.json).
 
 Open projects created before the rename with `cutonaut -p PROJECT status --json`. See the [migration notes](docs/PROTOCOL.md#совместимость-после-переименования).
 
@@ -96,7 +113,7 @@ Open projects created before the rename with `cutonaut -p PROJECT status --json`
 - Cuts, reordering, cropping, zoom, fades, and video retiming with freeze, reverse, and speed ramps.
 - Layered video, images, solids, and text. Keyframes for geometry, opacity, masks, and supported effects. Rectangular and elliptical masks with feathering.
 - Crossfade, wipe, slide, push, and RGB blend modes. Color grading, exposure, Cube LUTs, static corner pin, Gaussian blur, and directional blur.
-- Text spans, timed word highlighting, and numeric counters.
+- Text spans, timed word highlighting, and numeric counters. Text boundaries follow Unicode 16.0.0 extended grapheme cluster rules. CEP offsets count Unicode code points.
 - Independent audio tracks, J/L cuts, gain and pan automation, bus ducking, EQ, light denoising, compression, delay, reverb, and pitch shift where supported.
 - Nested sequences, chapters, SRT/VTT sidecars, stills, and pre-master WAV stems.
 
@@ -131,4 +148,6 @@ Follow the [development guidelines](AGENTS.md). Update both README files togethe
 
 ## License
 
-This repository currently has no published license. Open-source licensing terms are pending.
+Cutonaut is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).
+
+The engine's license does not by itself apply to your source footage or rendered edits. Any rights and obligations attached to material used in an edit continue to apply. See the [third-party license audit](docs/THIRD_PARTY_LICENSES.md) for dependency terms and redistribution findings.
