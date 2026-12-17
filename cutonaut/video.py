@@ -6,7 +6,7 @@ from io import BytesIO
 from pathlib import Path
 
 from . import __version__
-from .common import CrabError, digest, notice
+from .common import CutonautError, digest, notice
 from .contracts import POST_FX
 from .curves import expression, keyframes, value_at
 from .typography import counter_text, rasterize
@@ -41,7 +41,7 @@ def segment_at(item, local):
         if local < offset + segment.duration:
             return segment, local - offset
         offset += segment.duration
-    raise CrabError("VIDEO_RETIME", f"Frame lies outside retime for {item.id}", exit_code=3)
+    raise CutonautError("VIDEO_RETIME", f"Frame lies outside retime for {item.id}", exit_code=3)
 
 
 def active_layers(tl, clock):
@@ -184,7 +184,7 @@ class Graph:
             content = payload["content"]
         font = font_path()
         if font is None:
-            raise CrabError("FONT_UNAVAILABLE", "Install Arial, Segoe UI, or DejaVu Sans", exit_code=3)
+            raise CutonautError("FONT_UNAVAILABLE", "Install Arial, Segoe UI, or DejaVu Sans", exit_code=3)
         bold_name = {"arial.ttf": "arialbd.ttf", "segoeui.ttf": "segoeuib.ttf",
                      "DejaVuSans.ttf": "DejaVuSans-Bold.ttf"}[font.name]
         bold = font.with_name(bold_name)
@@ -221,7 +221,7 @@ class Graph:
                 f"Text {item.id} exceeds its box; increase its height or reduce the text size")
         font = font_path()
         if font is None:
-            raise CrabError("FONT_UNAVAILABLE", "Install Arial, Segoe UI, or DejaVu Sans", exit_code=3)
+            raise CutonautError("FONT_UNAVAILABLE", "Install Arial, Segoe UI, or DejaVu Sans", exit_code=3)
         if not (self.work / "font.ttf").exists():
             shutil.copyfile(font, self.work / "font.ttf")
         self.texts += 1
@@ -724,7 +724,7 @@ def render_video(tl, project, work, start, end, requested):
                     "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", temporary]
             try:
                 ffmpeg(args, cwd=work)
-            except CrabError as error:
+            except CutonautError as error:
                 if codec != "h264_nvenc" or requested != "auto" or not machine["libx264"] or not any(
                     word in str(error).lower() for word in ("nvenc", "cuda", "initializeencoder")
                 ):

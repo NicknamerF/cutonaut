@@ -3,7 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from fractions import Fraction
 
-from .common import CrabError, digest, identifier, read_json
+from uniseg.graphemecluster import grapheme_cluster_boundaries
+
+from .common import CutonautError, digest, identifier, read_json
 from .contracts import EFFECT_ANIM, ENVELOPES, MASK_PARAMS, MAX_DURATION, MAX_ITEMS, POST_FX, VISUAL_FILTERS, validate_doc
 from .curves import rect_in_bounds
 from .media import hardware
@@ -24,7 +26,7 @@ def ceil(value):
 
 def require(condition, code, message, path=""):
     if not condition:
-        raise CrabError(code, message, path)
+        raise CutonautError(code, message, path)
 
 
 def unique(value, seen, path):
@@ -248,8 +250,7 @@ def check_composition_text(text, text_duration, path):
         return
     content = text["content"]
     check_text(content, path)
-    from .typography import graphemes
-    boundaries = {0, *(match.end() for match in graphemes(content))}
+    boundaries = set(grapheme_cluster_boundaries(content))
     end = 0
     for span in sorted(text.get("spans", []), key=lambda row: row["start_char"]):
         a, b = span["start_char"], span["end_char"]

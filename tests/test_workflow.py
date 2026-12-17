@@ -12,6 +12,8 @@ from unittest.mock import patch
 import numpy as np
 
 from cutonaut.cli import local_model
+from cutonaut.common import CutonautError
+from cutonaut.project import Project
 from cutonaut.contracts import KINDS, schema_for
 from cutonaut.curves import values
 from cutonaut.timeline import Segment
@@ -62,6 +64,35 @@ class ContractTest(unittest.TestCase):
         np.testing.assert_array_equal(values(settings, "gain_db", 0, np.array([999., 1000., 1002.5, 1005.])),
                                       [0, 0, -10, -20])
 
+    def test_project_lock_compatibility(self):
+        try_lock = """
+import os
+import sys
+with open(sys.argv[1], "a+b") as lock:
+    lock.seek(0)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(4)
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            project = Project.init(folder)
+            lock_paths = [project.root / name for name in (".crabcut.lock", ".cutonaut.lock")]
+            with Project.lock_at(project.root):
+                for path in lock_paths:
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(subprocess.run([sys.executable, "-c", try_lock, str(path)]).returncode, 4)
+            for path in lock_paths:
+                self.assertEqual(subprocess.run([sys.executable, "-c", try_lock, str(path)]).returncode, 0)
+                with self.assertRaises(CutonautError) as failure:
+                    project.safe_output(path)
+                self.assertEqual(failure.exception.code, "PROTECTED_OUTPUT")
+
     def test_asr_model_environment_compatibility(self):
         with patch.dict(os.environ, {"CRABCUT_ASR_MODEL": "legacy-model"}, clear=True):
             self.assertEqual(local_model(), Path("legacy-model"))
@@ -98,13 +129,79 @@ class WorkflowTest(unittest.TestCase):
         cls.fixture.cleanup()
 
     @classmethod
-    def call(cls, *args, status=0):
+    def run_cli(cls, *args, status=0):
         result = subprocess.run([sys.executable, "-m", "cutonaut", "--project", str(cls.project),
                                  "--json", *map(str, args)], cwd=ROOT, capture_output=True,
-                                text=True, encoding="utf-8", timeout=240, env=os.environ.copy())
+                                timeout=240, env=os.environ.copy())
         if result.returncode != status:
-            raise AssertionError(f"{args}: expected {status}, got {result.returncode}\n{result.stdout}\n{result.stderr}")
-        return json.loads(result.stdout)
+            raise AssertionError(f"{args}: expected {status}, got {result.returncode}\n"
+                                 f"{result.stdout.decode('utf-8')}\n{result.stderr.decode('utf-8')}")
+        return result.stdout
+
+    @classmethod
+    def call(cls, *args, status=0):
+        return json.loads(cls.run_cli("--full", *args, status=status))
+
+    def test_compact_cli_artifacts_and_pagination(self):
+        plan = self.store(self.plan("compact_28", timeline=[
+            {"clip_id": f"clip_{n:02d}", "source_id": "source", "in_ms": n * 100, "out_ms": (n + 1) * 100}
+            for n in range(28)
+        ]))
+        raw_full = self.run_cli("validate", plan, "--full")
+        self.assertFalse((self.project / "plans" / plan.name).exists())
+        raw_compact = self.run_cli("validate", plan)
+        full, compact = json.loads(raw_full), json.loads(raw_compact)
+        self.assertTrue(compact["ok"])
+        self.assertEqual(full["duration_ms"], compact["duration_ms"])
+        self.assertEqual(compact["timeline_items"], 56)  # Video and audio for each source fragment.
+        self.assertEqual(compact["diagnostics"], full["diagnostics"])
+        self.assertNotIn("timeline", compact)
+        details = Path(compact["validation_file"])
+        self.assertEqual(json.loads(details.read_bytes()), {key: value for key, value in full.items() if key != "ok"})
+        self.assertEqual(len(raw_compact.splitlines()), 1)
+        self.assertLess(len(raw_compact), len(raw_full) // 10)
+        self.assertFalse((self.project / "plans" / plan.name).exists())
+        print(f"validate (28 fragments): {len(raw_full)} B / {len(raw_full.splitlines())} lines"
+              f" -> {len(raw_compact)} B / {len(raw_compact.splitlines())} lines")
+
+        def compact_call(*args, status=0):
+            return json.loads(self.run_cli(*args, status=status))
+
+        page = compact_call("inspect", details, "--collection", "timeline", "--fields", "item_id,type",
+                            "--offset", 54, "--limit", 3)
+        self.assertEqual(page["page"], {"total": 56, "offset": 54, "limit": 3, "next_offset": None})
+        self.assertEqual(page["items"], [{key: row[key] for key in ("item_id", "type")}
+                                         for row in full["timeline"][54:]])
+        first = compact_call("assets", "--fields", "id,kind", "--limit", 1)
+        second = compact_call("assets", "--fields", "id,kind", "--limit", 1,
+                              "--offset", first["page"]["next_offset"])
+        self.assertNotEqual(first["assets"], second["assets"])
+        self.assertEqual(first["assets"][0].keys(), {"id", "kind"})
+        error = compact_call("assets", "--full", "--limit", 1, status=2)
+        self.assertEqual(error["errors"][0]["code"], "CLI_ARGUMENTS")
+
+        compiled_bytes = self.run_cli("compile", plan)
+        compiled_full = self.run_cli("compile", plan, "--full")
+        print(f"compile: {len(compiled_full)} B / {len(compiled_full.splitlines())} lines"
+              f" -> {len(compiled_bytes)} B / {len(compiled_bytes.splitlines())} lines")
+        compiled = json.loads(compiled_bytes)
+        self.assertEqual(compiled["timeline_items"], compact["timeline_items"])
+        self.assertTrue(Path(compiled["compiled_file"]).is_file())
+        status = compact_call("status", "--collection", "analyses")
+        self.assertIn(status["latest_analysis_id"], status["analyses"])
+        self.assertEqual(status["analyses_count"], status["page"]["total"])
+        analyzed = compact_call("analyze", "--skip-asr")
+        self.assertEqual(analyzed["features"]["transcript"], {"status": "not_run"})
+        self.assertTrue(Path(analyzed["manifest_file"]).is_file())
+        package = compact_call("export", self.analysis)
+        self.assertTrue(Path(package["manifest_file"]).is_file())
+        self.assertNotIn("manifest", package)
+        caps = compact_call("capabilities", "--fields", "features.transitions")
+        self.assertIn("crossfade", caps["features.transitions"])
+        preview = compact_call("preview", plan, "--encoder", "cpu", "--end-ms", 250)
+        self.assertTrue(Path(preview["output"]).is_file())
+        self.assertTrue(Path(preview["report_file"]).is_file())
+        self.assertNotIn("timeline", preview["report"])
 
     def plan(self, plan_id, version="1.0", **rest):
         return {"kind": "edit_plan", "protocol_version": version, "project_id": "demo",
@@ -271,14 +368,17 @@ class WorkflowTest(unittest.TestCase):
             self.assertGreater(np.count_nonzero(actual), 100)
             self.assertLess(np.count_nonzero(actual ^ target), 25)
 
-        words = text("words", {"content": "GO NOW", "spans": [
-            {"start_char": 0, "end_char": 2, "bold": True, "size_scale": 1.2, "color": "#FF0000"}],
-            "highlights": [{"start_char": 3, "end_char": 6, "start_ms": 400, "end_ms": 800, "color": "#00FF00"}]},
-            animations=[self.curve("text.reveal_fraction", (0, .4, "step"), (200, 1))])
+        words = text("words", {"content": "\u0418\u0306\u042f \u0414\u041e\u041c", "spans": [
+            {"start_char": 0, "end_char": 3, "bold": True, "size_scale": 1.2, "color": "#FF0000"}],
+            "highlights": [{"start_char": 4, "end_char": 7, "start_ms": 400, "end_ms": 800, "color": "#00FF00"}]},
+            animations=[self.curve("text.reveal_fraction", (0, .34, "step"), (200, 1))])
         out = self.call("render", self.visual_plan("styled_words", [[words]]), "--encoder", "cpu")["output"]
         first, highlighted, after = [frame(out, t) for t in (0, .4, .8)]
         self.assertGreater(np.count_nonzero(first[:, :, 0] > 160), 200)
         self.assertLess(np.count_nonzero(first[:, :, 1] > 100), 20)
+        early_red = (first[:, :, 0] > 150) & (first[:, :, 1] < 80) & (first[:, :, 2] < 80)
+        full_red = (after[:, :, 0] > 150) & (after[:, :, 1] < 80) & (after[:, :, 2] < 80)
+        self.assertLess(np.count_nonzero(early_red ^ full_red), 30)
         self.assertGreater(np.count_nonzero((highlighted[:, :, 1] > 140) & (highlighted[:, :, 0] < 75)), 200)
         self.assertGreater(np.count_nonzero((after[:, :, 1] > 140) & (after[:, :, 0] > 140)), 200)
 
@@ -398,12 +498,14 @@ class WorkflowTest(unittest.TestCase):
         dest.mkdir()
         marker = dest / "keep.txt"
         marker.write_text("existing destination", encoding="utf-8")
-        failed = self.call("render", plan, "--encoder", "cpu", "--output", dest, "--overwrite", status=3)
+        failed = json.loads(self.run_cli("render", plan, "--encoder", "cpu", "--output", dest,
+                                         "--overwrite", status=3))
         self.assertEqual(failed["errors"][0]["code"], "OUTPUT_PUBLICATION")
         self.assertIn(dest.name, failed["errors"][0]["message"])
         self.assertEqual(marker.read_text(encoding="utf-8"), "existing destination")
         self.assertFalse(list(dest.parent.glob(".cutonaut-*")))
         report_path, = dest.parent.glob("blocked.*.report.json")
+        self.assertEqual(Path(failed["errors"][0]["report_file"]), report_path)
         report = json.loads(report_path.read_text(encoding="utf-8"))
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["diagnostics"][-1]["code"], "OUTPUT_PUBLICATION")
@@ -473,8 +575,10 @@ class WorkflowTest(unittest.TestCase):
                         "start_ms": 1000, "end_ms": 1500},
                        {"id": "f", "type": "video_excerpt", "source_id": "source", "start_ms": 1000,
                         "end_ms": 1500}]}
-        out = self.call("evidence", self.store(request))
-        self.assertEqual([row["status"] for row in out["response"]["items"]], ["ready", "refused"])
+        out = json.loads(self.run_cli("evidence", self.store(request)))
+        self.assertEqual([row["status"] for row in out["items"]], ["ready", "refused"])
+        self.assertTrue(out["items"][1]["warnings"])
+        self.assertTrue(Path(out["response_file"]).is_file())
         windows = json.loads((Path(out["package"]) / "m.json").read_text(encoding="utf-8"))
         self.assertEqual([row["start_ms"] for row in windows], [1000, 1250])
 
@@ -730,3 +834,30 @@ class WorkflowTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_agent_resources_without_project(tmp_path):
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+
+    def cli(*args):
+        return subprocess.run([sys.executable, "-m", "cutonaut", *args], cwd=tmp_path,
+                              env=env, encoding="utf-8", capture_output=True, stdin=subprocess.DEVNULL)
+
+    guide = cli("guide")
+    assert guide.returncode == 0
+    assert "cutonaut schema edit-plan" in guide.stdout
+    assert json.loads(cli("guide", "--json").stdout)["guide"] == guide.stdout
+    assert set(json.loads(cli("schema").stdout)["schemas"]) == {kind.replace("_", "-") for kind in KINDS}
+    for kind in KINDS:
+        assert json.loads(cli("schema", kind).stdout) == schema_for(kind)
+    from cutonaut.contracts import validate_doc
+
+    for name in json.loads(cli("examples").stdout)["examples"]:
+        example = json.loads(cli("examples", name).stdout)
+        validate_doc(example, example["kind"])
+    error = cli("schema", "../project", "--json")
+    assert error.returncode == 2
+    diagnostic, = json.loads(error.stdout)["errors"]
+    assert diagnostic["code"] == "CLI_ARGUMENTS"
+    assert diagnostic["suggested_fix"]
+    assert not list(tmp_path.iterdir())

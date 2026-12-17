@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-class CrabError(Exception):
+class CutonautError(Exception):
     def __init__(self, code, message, path="", exit_code=2):
         super().__init__(message)
         self.code = code
@@ -27,7 +27,7 @@ def publication(target, action):
         # Keep the OS error code and reason, without exposing temporary paths.
         code = getattr(error, "winerror", None) or error.errno
         detail = f"{error.strerror or str(error)} (OS error {code})" if code else str(error)
-        raise CrabError("OUTPUT_PUBLICATION", f"Cannot {action} {target.name}: {detail}", exit_code=3) from error
+        raise CutonautError("OUTPUT_PUBLICATION", f"Cannot {action} {target.name}: {detail}", exit_code=3) from error
 
 
 def notice(message):
@@ -42,7 +42,7 @@ def identifier(value):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value) or value.upper() in {
         "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10))
     }:
-        raise CrabError("INVALID_ID", f"Invalid or reserved identifier: {value!r}")
+        raise CutonautError("INVALID_ID", f"Invalid or reserved identifier: {value!r}")
     return value
 
 
@@ -85,7 +85,7 @@ def read_json(path, limit=2 * 1024**2):
         check(data)
         return data
     except (OSError, ValueError, RecursionError) as error:
-        raise CrabError("INVALID_JSON", str(error)) from error
+        raise CutonautError("INVALID_JSON", str(error)) from error
 
 
 def stable_json(data):

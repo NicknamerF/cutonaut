@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from . import __version__
-from .common import CrabError, pointer, read_json, write_json
+from .common import CutonautError, pointer, read_json, write_json
 
 
 VERSIONS = ("1.0", "1.1", "1.2")
@@ -399,10 +399,10 @@ def validate_doc(doc, kind):
     from jsonschema import Draft202012Validator
 
     if not isinstance(doc, dict) or doc.get("kind") != kind:
-        raise CrabError("DOCUMENT_KIND", f"Expected {kind}", "/kind")
+        raise CutonautError("DOCUMENT_KIND", f"Expected {kind}", "/kind")
     version = doc.get("protocol_version")
     if version not in VERSIONS:
-        raise CrabError("UNSUPPORTED_VERSION", f"Supported versions: {', '.join(VERSIONS)}", "/protocol_version")
+        raise CutonautError("UNSUPPORTED_VERSION", f"Supported versions: {', '.join(VERSIONS)}", "/protocol_version")
     schema = schema_for(kind)
     if kind == "edit_plan":
         schema = {**schema["oneOf"][VERSIONS.index(version)], "$defs": schema["$defs"]}
@@ -415,7 +415,7 @@ def validate_doc(doc, kind):
             break
         kind_name = error.instance["type"]
         if kind_name not in variants:
-            raise CrabError("UNSUPPORTED_OPERATION", f"Unsupported type: {kind_name!r}",
+            raise CutonautError("UNSUPPORTED_OPERATION", f"Unsupported type: {kind_name!r}",
                             pointer([*error.absolute_path, "type"]))
         selected = variants.index(kind_name)
         next_error = next((item for item in error.context if item.schema_path[0] == selected
@@ -423,7 +423,7 @@ def validate_doc(doc, kind):
         if next_error is None:
             break
         error = next_error
-    raise CrabError("SCHEMA_INVALID", error.message[:600], pointer(error.absolute_path))
+    raise CutonautError("SCHEMA_INVALID", error.message[:600], pointer(error.absolute_path))
 
 
 def capabilities(machine, project=None):

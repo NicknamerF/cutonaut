@@ -8,7 +8,7 @@ import numpy as np
 
 from . import __version__
 from .asr_worker import CudaWorker, infer_model, load_model
-from .common import CrabError, digest, notice, read_json, timestamp, write_json
+from .common import CutonautError, digest, notice, read_json, timestamp, write_json
 from .media import ffmpeg, hardware, media_input, seconds
 from .project import stream_of
 
@@ -54,7 +54,7 @@ class Transcriber:
     def __init__(self, model, device, language, prompt):
         self.path = Path(model).resolve()
         if not (self.path / "model.bin").is_file() or not (self.path / "tokenizer.json").is_file():
-            raise CrabError("ASR_MODEL_REQUIRED", "Provide a local Faster Whisper directory with model.bin and tokenizer.json",
+            raise CutonautError("ASR_MODEL_REQUIRED", "Provide a local Faster Whisper directory with model.bin and tokenizer.json",
                             exit_code=3)
         self.language = language
         self.prompt = prompt
@@ -66,7 +66,7 @@ class Transcriber:
         try:
             self.load()
         except ImportError as error:
-            raise CrabError("ASR_NOT_INSTALLED", "Install cutonaut[asr] in a supported Python environment",
+            raise CutonautError("ASR_NOT_INSTALLED", "Install cutonaut[asr] in a supported Python environment",
                             exit_code=3) from error
         except (RuntimeError, ValueError, OSError) as error:
             self.fallback(error)
@@ -86,13 +86,13 @@ class Transcriber:
     def fallback(self, error):
         self.close()
         if not self.auto or self.device != "cuda":
-            raise CrabError("ASR_FAILED", f"Faster Whisper {self.device}: {error}", exit_code=3) from error
+            raise CutonautError("ASR_FAILED", f"Faster Whisper {self.device}: {error}", exit_code=3) from error
         notice(f"CUDA ASR failed ({error}). Using CPU (int8).")
         self.device = "cpu"
         try:
             self.load()
         except (ImportError, RuntimeError, ValueError, OSError) as fallback_error:
-            raise CrabError("ASR_FAILED", str(fallback_error), exit_code=3) from fallback_error
+            raise CutonautError("ASR_FAILED", str(fallback_error), exit_code=3) from fallback_error
 
     def infer(self, samples, probe=False):
         if self.worker:
@@ -107,7 +107,7 @@ class Transcriber:
             try:
                 return self.infer(samples, probe)
             except (RuntimeError, ValueError, OSError) as fallback_error:
-                raise CrabError("ASR_FAILED", str(fallback_error), exit_code=3) from fallback_error
+                raise CutonautError("ASR_FAILED", str(fallback_error), exit_code=3) from fallback_error
 
 
 def verify_asr(model, device):
@@ -164,24 +164,24 @@ def model_key(path):
 def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
             device="auto", language=None, prompt=None):
     if not skip_asr and not model:
-        raise CrabError("ASR_MODEL_REQUIRED", "Use --model to select local weights or --skip-asr", exit_code=3)
+        raise CutonautError("ASR_MODEL_REQUIRED", "Use --model to select local weights or --skip-asr", exit_code=3)
     if skip_asr and model:
-        raise CrabError("ASR_OPTIONS", "Choose either --model or --skip-asr")
+        raise CutonautError("ASR_OPTIONS", "Choose either --model or --skip-asr")
     if model and not all((Path(model) / file).is_file() for file in ("model.bin", "config.json", "tokenizer.json")):
-        raise CrabError("ASR_MODEL_REQUIRED", "Expected local model.bin, config.json and tokenizer.json", exit_code=3)
+        raise CutonautError("ASR_MODEL_REQUIRED", "Expected local model.bin, config.json and tokenizer.json", exit_code=3)
     model_stamp = model_key(model) if model else None
     try:
         asr_version = (importlib.metadata.version("faster-whisper"),
                        importlib.metadata.version("ctranslate2")) if model else None
     except importlib.metadata.PackageNotFoundError as error:
-        raise CrabError("ASR_NOT_INSTALLED", "Install cutonaut[asr] to transcribe", exit_code=3) from error
+        raise CutonautError("ASR_NOT_INSTALLED", "Install cutonaut[asr] to transcribe", exit_code=3) from error
     selected = sources or [key for key, entry in project.media.items() if entry["kind"] == "source"]
     if not selected or len(selected) != len(set(selected)):
-        raise CrabError("ANALYSIS_SOURCES", "Select one or more distinct sources")
+        raise CutonautError("ANALYSIS_SOURCES", "Select one or more distinct sources")
     entries = [project.resource(source, ("source",)) for source in selected]
     if streams is not None:
         if len(entries) != 1 or len(streams) != len(set(streams)) or len(streams) > 8:
-            raise CrabError("ANALYSIS_STREAMS", "Choose up to eight distinct audio streams of one selected source")
+            raise CutonautError("ANALYSIS_STREAMS", "Choose up to eight distinct audio streams of one selected source")
         for index in streams:
             stream_of(entries[0], "audio", index)
         entries = [{**entries[0], "audio_streams": list(streams)}]

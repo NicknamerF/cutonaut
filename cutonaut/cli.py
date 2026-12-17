@@ -1,22 +1,31 @@
 import argparse
 import importlib.util
+from importlib.resources import files
 import json
 import os
 import sys
 from pathlib import Path
 
 from . import __version__
-from .common import CrabError, notice, read_json, write_json
-from .contracts import VERSIONS, capabilities
+from .common import CutonautError, digest, notice, publication, read_json, write_json
+from .cli_output import check_result_options, collection_options, compact_result, field_option
+from .contracts import KINDS, VERSIONS, capabilities, schema_for
 from .media import MEDIA_SUFFIXES, hardware, probe, summarize
 from .project import Project
+
+
+EXAMPLES = {
+    "edit-plan": "edit_plan.json",
+    "keyframes": "keyframes.json",
+    "evidence-request": "evidence_request.json",
+}
 
 
 class Parser(argparse.ArgumentParser):
     machine_mode = False
 
     def error(self, message):
-        raise CrabError("CLI_ARGUMENTS", message)
+        raise CutonautError("CLI_ARGUMENTS", message)
 
     def print_help(self, file=None):
         if self.machine_mode:
@@ -43,6 +52,7 @@ def parser(machine_mode=False):
     root.add_argument("--version", action=VersionAction, nargs=0, help="show the engine version")
     root.add_argument("--project", "-p", type=Path, help="project root; defaults to the closest parent project")
     root.add_argument("--json", action="store_true", help="machine-readable result or error on stdout")
+    root.add_argument("--full", action="store_true", help="return the original detailed result")
     commands = root.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     def command(name, summary):
@@ -50,6 +60,12 @@ def parser(machine_mode=False):
         sub.machine_mode = machine_mode
         return sub
 
+    command("guide", "Read the installed agent workflow.")
+    schema = command("schema", "Print a packaged JSON Schema or list available document kinds.")
+    schema.add_argument("kind", nargs="?", choices=[kind.replace("_", "-") for kind in KINDS],
+                        type=lambda value: value.replace("_", "-"))
+    examples = command("examples", "Print a packaged CEP example or list available examples.")
+    examples.add_argument("example", nargs="?", choices=EXAMPLES)
     doctor = command("doctor", "Probe FFmpeg, encoders, GPU, and ASR dependencies.")
     doctor.add_argument("--test-asr", action="store_true", help="run short inference using local weights")
     doctor.add_argument("--model", type=Path, help="override the detected local model for --test-asr")
@@ -64,7 +80,7 @@ def parser(machine_mode=False):
     add.add_argument("--id", dest="media_id", help="stable ID for a single file")
     add.add_argument("--label", help="label for external packages; defaults to ID")
     add.add_argument("--stream", type=int, action="append", help="audio stream index to select; repeatable")
-    command("assets", "List registered resources and technical metadata.")
+    collection_options(command("assets", "List registered resources and technical metadata."))
     task = command("analyze", "Resume local audio/scene analysis and optional Faster Whisper transcription.")
     task.add_argument("--source", action="append", help="analyze only these registered IDs; repeatable")
     task.add_argument("--stream", type=int, action="append",
@@ -82,7 +98,7 @@ def parser(machine_mode=False):
     request = command("evidence", "Answer a bounded evidence request using local project data.")
     request.add_argument("request", type=Path)
     request.add_argument("--allow-media", action="store_true", help="permit local thumbnails and media excerpts")
-    command("capabilities", "Return the supported operations and hardware profile.")
+    field_option(command("capabilities", "Return the supported operations and hardware profile."))
     for name in ("validate", "compile", "preview", "render"):
         descriptions = {"validate": "Validate structure, identity, media, ranges and operation support.",
                         "compile": "Save a plan revision and compile frame/sample and source mapping.",
@@ -99,7 +115,11 @@ def parser(machine_mode=False):
             sub.add_argument("--end-ms", type=millis)
     inspect = command("inspect", "Read a local JSON artifact, registered resource, or media probe.")
     inspect.add_argument("target", help="resource ID or existing media/JSON file")
-    command("status", "Report registered media, analysis IDs and saved plan revisions.")
+    collection_options(inspect)
+    inspect.add_argument("--collection", help="dot-separated path to an array, or . for the root array")
+    status = command("status", "Report registered media, analysis IDs and saved plan revisions.")
+    collection_options(status, fields=False)
+    status.add_argument("--collection", choices=("analyses", "plans", "reports"))
     return root
 
 
@@ -141,7 +161,7 @@ def import_new(project, paths):
 def latest_analysis(project):
     files = list((project.root / "cache" / "analysis" / "manifests").glob("*.json"))
     if not files:
-        raise CrabError("UNKNOWN_ANALYSIS", "No analysis yet. Run cutonaut analyze first.")
+        raise CutonautError("UNKNOWN_ANALYSIS", "No analysis yet. Run cutonaut analyze first.")
     return max(files, key=lambda path: path.stat().st_mtime_ns).stem
 
 
@@ -161,6 +181,17 @@ def maintain_render_cache(project):
 
 def execute(args):
     name = args.command
+    if name == "guide":
+        return {"guide": files("cutonaut").joinpath("AGENT_GUIDE.md").read_text(encoding="utf-8")}
+    if name == "schema":
+        if args.kind is None:
+            return {"schemas": [kind.replace("_", "-") for kind in KINDS]}
+        return schema_for(args.kind)
+    if name == "examples":
+        if args.example is None:
+            return {"examples": list(EXAMPLES)}
+        template = files("cutonaut").joinpath("examples", EXAMPLES[args.example])
+        return json.loads(template.read_text(encoding="utf-8"))
     if name == "doctor":
         machine = dict(hardware())
         filters = machine.pop("filters")
@@ -169,7 +200,7 @@ def execute(args):
         model = args.model or local_model()
         if args.test_asr:
             if not model:
-                raise CrabError("ASR_MODEL_REQUIRED", "Use --model to select local Faster Whisper weights", exit_code=3)
+                raise CutonautError("ASR_MODEL_REQUIRED", "Use --model to select local Faster Whisper weights", exit_code=3)
             from .analysis import verify_asr
             machine["asr_probe"] = verify_asr(model, args.device)
         return {**machine, "local_asr_model": bool(model), "engine_version": __version__}
@@ -188,7 +219,7 @@ def execute(args):
         project.reload()
         if name == "import":
             if len(args.media) > 1 and (args.media_id or args.label):
-                raise CrabError("CLI_ARGUMENTS", "--id and --label require exactly one media path")
+                raise CutonautError("CLI_ARGUMENTS", "--id and --label require exactly one media path")
             return {"assets": [project.register(path, args.kind, args.media_id, args.label, args.stream)
                                for path in args.media]}
         if name == "assets":
@@ -196,9 +227,12 @@ def execute(args):
         if name == "capabilities":
             return capabilities(hardware(), project)
         if name == "status":
+            manifests = list((project.root / "cache" / "analysis" / "manifests").glob("*.json"))
+            latest = (max(manifests, key=lambda path: path.stat().st_mtime_ns).stem
+                      if manifests and not args.full else None)
             return {"project_id": project.id, "assets": len(project.media),
-                    "analyses": sorted(path.stem for path in
-                                       (project.root / "cache" / "analysis" / "manifests").glob("*.json")),
+                    **({"latest_analysis_id": latest} if not args.full else {}),
+                    "analyses": sorted(path.stem for path in manifests),
                     "plans": sorted(path.stem for path in (project.root / "plans").glob("*.json")),
                     "reports": sorted(path.name for path in (project.root / "output").glob("*.report.json"))}
         if name == "inspect":
@@ -216,7 +250,7 @@ def execute(args):
                                if path.is_file() and path.suffix.lower() in MEDIA_SUFFIXES)
             ids = import_new(project, paths)
             if args.require_asr and args.skip_asr:
-                raise CrabError("ASR_OPTIONS", "--require-asr conflicts with --skip-asr")
+                raise CutonautError("ASR_OPTIONS", "--require-asr conflicts with --skip-asr")
             model = args.model
             skip = args.skip_asr
             if not model and not skip:
@@ -224,11 +258,15 @@ def execute(args):
                 skip = not model or not importlib.util.find_spec("faster_whisper")
                 if skip:
                     if args.require_asr:
-                        raise CrabError("ASR_UNAVAILABLE", "Install cutonaut[asr] and set --model to local weights", exit_code=3)
+                        raise CutonautError("ASR_UNAVAILABLE", "Install cutonaut[asr] and set --model to local weights", exit_code=3)
                     model = None
                     notice("Local Faster Whisper or weights unavailable. Running audio/scene analysis without transcription.")
-            return analyze(project, sources=args.source or ids or None, streams=args.stream, model=model, skip_asr=skip,
-                           device=args.device, language=args.language, prompt=args.prompt)
+            result = analyze(project, sources=args.source or ids or None, streams=args.stream, model=model,
+                             skip_asr=skip, device=args.device, language=args.language, prompt=args.prompt)
+            if not args.full:
+                manifest = project.root / "cache" / "analysis" / "manifests" / (result["analysis_id"] + ".json")
+                result.update(project_id=project.id, manifest_file=str(manifest))
+            return result
         if name in {"export", "evidence"}:
             from .exchange import evidence, export_package
             if name == "export":
@@ -239,7 +277,12 @@ def execute(args):
         timeline = compile_plan(project, plan)
         summary = timeline.document()
         if name == "validate":
-            return summary
+            if args.full:
+                return summary
+            path = project.root / "cache" / "validation" / (digest(summary) + ".json")
+            with publication(path, "write validation details to"):
+                write_json(path, summary)
+            return {**summary, "validation_file": str(path)}
         revision_file = project.root / "plans" / (plan["plan_id"] + ".json")
         compiled_file = project.root / "compiled" / (plan["plan_id"] + ".json")
         if not revision_file.exists():
@@ -261,11 +304,14 @@ def execute(args):
 FIXES = {
     "CLI_ARGUMENTS": "Run cutonaut COMMAND --help and retry with the required arguments.",
     "PROJECT_NOT_FOUND": "Run cutonaut init or pass --project with an existing project path.",
+    "PROJECT_EXISTS": "Use the existing project or select a fresh directory with --project.",
+    "DEPENDENCY_OR_IO": "Check the path, permissions and installed dependencies, then run cutonaut doctor.",
+    "UNKNOWN_RESOURCE": "Use a registered ID from cutonaut assets in the same project.",
     "PROJECT_BUSY": "Wait for the other command on this project or cancel it, then retry.",
     "UNKNOWN_ANALYSIS": "Run analyze and use the returned analysis_id.",
     "ANALYSIS_SOURCE": "Analyze all referenced sources together and update analysis_id.",
     "INVALID_JSON": "Use a UTF-8 JSON document with unique keys and finite numbers.",
-    "SCHEMA_INVALID": "Correct the indicated JSON Pointer using the exported schema.",
+    "SCHEMA_INVALID": "Correct the indicated JSON Pointer using cutonaut schema edit-plan.",
     "UNSUPPORTED_OPERATION": "Replace the operation with one supported in capabilities for this protocol version.",
     "IMMUTABLE_PLAN": "Use a new plan_id and set parent_plan_id to the original plan.",
     "MEDIA_CHANGED": "Register the changed file under a new ID and create a fresh analysis.",
@@ -282,7 +328,8 @@ FIXES = {
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
-    machine_mode = "--json" in args
+    options = args[:args.index("--")] if "--" in args else args
+    machine_mode = "--json" in options
     app = parser(machine_mode)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -296,7 +343,7 @@ def main(argv=None):
         if token == "--":
             local.extend(args[index:])
             break
-        if token == "--json" or token.startswith("--project="):
+        if token in {"--json", "--full"} or token.startswith("--project="):
             globals_.append(token)
         elif token in {"--project", "-p"} and index + 1 < len(args):
             globals_.extend(args[index:index + 2])
@@ -305,18 +352,38 @@ def main(argv=None):
             local.append(token)
         index += 1
     try:
-        result = execute(app.parse_args([*globals_, *local]))
-        print(json.dumps({"ok": True, **result} if machine_mode else result, ensure_ascii=False, indent=2))
+        parsed = app.parse_args([*globals_, *local])
+        check_result_options(parsed)
+        result = execute(parsed)
+        if not parsed.full:
+            result = compact_result(parsed, result)
+        if parsed.command == "guide" and not machine_mode:
+            print(result["guide"], end="")
+        else:
+            if machine_mode:
+                if isinstance(result, dict):
+                    result = {"ok": True, **result}
+                    if not parsed.full:
+                        result["ok"] = True
+                else:
+                    result = {"ok": True, "data": result}
+            detailed = parsed.full or parsed.command in {"schema", "examples", "guide"}
+            print(json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2 if detailed else None,
+                             separators=None if detailed else (",", ":")))
         return 0
-    except KeyboardInterrupt:
-        error = CrabError("CANCELLED", "Operation cancelled", exit_code=130)
-    except CrabError as failure:
+    except KeyboardInterrupt as failure:
+        error = CutonautError("CANCELLED", "Operation cancelled", exit_code=130)
+        error.report_file = getattr(failure, "report_file", None)
+    except CutonautError as failure:
         error = failure
-    except (OSError, ImportError) as failure:
-        error = CrabError("DEPENDENCY_OR_IO", str(failure), exit_code=3)
+    except (OSError, ImportError, UnicodeError) as failure:
+        error = CutonautError("DEPENDENCY_OR_IO", str(failure), exit_code=3)
+        error.report_file = getattr(failure, "report_file", None)
     except Exception as failure:
-        error = CrabError("INTERNAL_ERROR", f"{type(failure).__name__}: {failure}", exit_code=1)
+        error = CutonautError("INTERNAL_ERROR", f"{type(failure).__name__}: {failure}", exit_code=1)
     detail = error.diagnostic()
+    if (report_file := getattr(error, "report_file", None)) and "--full" not in globals_:
+        detail["report_file"] = report_file
     detail["suggested_fix"] = FIXES.get(error.code, "Check the diagnostic, project status and capabilities before retrying.")
     if machine_mode:
         print(json.dumps({"ok": False, "errors": [detail]}, ensure_ascii=False))

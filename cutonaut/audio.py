@@ -5,7 +5,7 @@ from contextlib import ExitStack
 import numpy as np
 
 from . import __version__
-from .common import CrabError, digest
+from .common import CutonautError, digest
 from .contracts import ENVELOPES
 from .curves import values
 from .media import ffmpeg, media_input, seconds
@@ -59,7 +59,7 @@ def audio_filter(effect):
         times = [round(delay * (.75 + p["room"])) for delay in (19, 31, 47, 71, 103)]
         gains = [p["mix"] * (.45 - .30 * p["damping"]) ** (i / 2 + 1) for i in range(len(times))]
     else:
-        raise CrabError("UNSUPPORTED_OPERATION", kind)
+        raise CutonautError("UNSUPPORTED_OPERATION", kind)
     taps = [(t, g) for t, g in zip(times, gains) if g > 0]
     if not taps:
         return "anull"
@@ -90,7 +90,7 @@ def segment_audio(item, segment, tl, path, samples):
     ffmpeg([*media_input(item.entry["path"], segment.start), "-filter_complex", ";".join(chains),
             "-map", "[out]", *pcm_output(path, tl)])
     if path.stat().st_size != samples * tl.output["audio_channels"] * 4:
-        raise CrabError("AUDIO_SAMPLE_COUNT", f"Incorrect sample count for {item.id}", exit_code=3)
+        raise CutonautError("AUDIO_SAMPLE_COUNT", f"Incorrect sample count for {item.id}", exit_code=3)
 
 
 def cached_audio(item, tl, project, work):
@@ -150,7 +150,7 @@ def cached_audio(item, tl, project, work):
         ffmpeg([*pcm_input(source, tl), "-af", chain, *pcm_output(intermediate, tl)])
         intermediate.replace(source)
     if source.stat().st_size != count * tl.output["audio_channels"] * 4:
-        raise CrabError("AUDIO_SAMPLE_COUNT", f"Incorrect processed sample count for {item.id}", exit_code=3)
+        raise CutonautError("AUDIO_SAMPLE_COUNT", f"Incorrect processed sample count for {item.id}", exit_code=3)
     project.assert_stable()
     source.replace(cache)
     return cache, False
@@ -291,7 +291,7 @@ def loudness(args, preparation=None):
             return value if np.isfinite(value) else None
         return {"lufs": metric("input_i"), "true_peak_dbtp": metric("input_tp"), "lra": metric("input_lra")}
     except (ValueError, KeyError) as error:
-        raise CrabError("LOUDNESS_MEASURE", "FFmpeg loudnorm did not return valid measurements", exit_code=3) from error
+        raise CutonautError("LOUDNESS_MEASURE", "FFmpeg loudnorm did not return valid measurements", exit_code=3) from error
 
 
 def master_filter(gain, limit, sample_rate, limiter):

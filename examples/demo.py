@@ -35,7 +35,7 @@ def main():
     analysis_id = cli("analyze", "--skip-asr")["analysis_id"]
     package = cli("export", analysis_id)
     for template in ("edit_plan.json", "keyframes.json", "evidence_request.json"):
-        doc = json.loads(Path(__file__).with_name(template).read_text(encoding="utf-8"))
+        doc = json.loads((Path(__file__).resolve().parents[1] / "cutonaut" / "examples" / template).read_text(encoding="utf-8"))
         doc["analysis_id"] = analysis_id
         (project / template).write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
     cli("evidence", project / "evidence_request.json", "--allow-media")

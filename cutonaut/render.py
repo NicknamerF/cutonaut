@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .audio import loudness, master_filter, mix_audio, pcm_input
-from .common import CrabError, atomic_text, file_hash, notice, publication, timestamp, write_json
+from .common import CutonautError, atomic_text, file_hash, notice, publication, timestamp, write_json
 from .media import ffmpeg, hardware, media_input, probe, seconds
 from .timeline import require
 from .video import even, render_video
@@ -223,10 +223,10 @@ def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=Non
                     source.replace(target)
             with publication(report_path, "publish"):
                 write_json(report_path, report)
-    except (CrabError, OSError, KeyboardInterrupt) as error:
+    except (CutonautError, OSError, KeyboardInterrupt) as error:
         report["status"] = "cancelled" if isinstance(error, KeyboardInterrupt) else "failed"
         report["output_duration_ms"] = None
-        failure = error.diagnostic() if isinstance(error, CrabError) else {
+        failure = error.diagnostic() if isinstance(error, CutonautError) else {
             "severity": "error", "code": "CANCELLED" if isinstance(error, KeyboardInterrupt) else "IO_ERROR",
             "message": str(error) or "Cancelled", "path": "",
         }
@@ -236,6 +236,7 @@ def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=Non
         failure_path = output.with_name(output.stem + "." + report["render_id"] + ".report.json")
         try:
             write_json(failure_path, report)
+            error.report_file = str(failure_path)
             notice(f"Render report: {failure_path}")
         except OSError:
             pass

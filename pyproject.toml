@@ -7,8 +7,10 @@ name = "cutonaut"
 version = "0.1.0"
 description = "Local video editing and analysis using Cutonaut Edit Protocol (CEP)"
 readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["jsonschema==4.26.0", "numpy==2.4.2", "Pillow==13.0.0", "regex==2026.12.10"]
+dependencies = ["jsonschema==4.26.0", "numpy==2.4.2", "Pillow==13.0.0", "uniseg==0.10.1"]
 
 [project.optional-dependencies]
 asr = ["faster-whisper==1.2.1", "ctranslate2==4.7.1"]
@@ -26,7 +28,7 @@ cutonaut = "cutonaut.cli:main"
 packages = ["cutonaut"]
 
 [tool.setuptools.package-data]
-cutonaut = ["schemas/*.json"]
+cutonaut = ["schemas/*.json", "examples/*.json", "AGENT_GUIDE.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

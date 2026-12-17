@@ -31,10 +31,10 @@ pygments==2.21.0
 pytest==9.0.2
 pyyaml==6.0.5
 referencing==0.37.0
-regex==2026.12.10
 rpds-py==2026.9.1
 setuptools==80.9.0
 tokenizers==0.23.3
 tqdm==4.70.2
 truststore==0.10.5
 typing-extensions==4.16.0
+uniseg==0.10.1

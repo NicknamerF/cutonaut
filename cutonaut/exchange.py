@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from .analysis import rows_for
-from .common import CrabError, atomic_text, identifier, publication, stable_json, timestamp, write_json
+from .common import CutonautError, atomic_text, identifier, publication, stable_json, timestamp, write_json
 from .contracts import capabilities, edit_version, validate_doc
 from .media import ffmpeg, hardware, media_input, seconds
 from .project import stream_of
@@ -113,7 +113,7 @@ def evidence_item(project, state, item, root, allow_media):
                 metrics = loudness([*media_input(entry["path"], start), "-map", f"0:{stream}"],
                                    f"aresample=48000:async=1:first_pts=0,apad,atrim=duration={seconds(end-start)}")
                 result["metadata"]["range_loudness_ebu_r128"] = metrics
-            except CrabError as error:
+            except CutonautError as error:
                 result["status"] = "partial"
                 result["warnings"].append(project.redact(str(error))[:850])
         return result
@@ -182,7 +182,7 @@ def evidence(project, request, allow_media=False):
                 result = evidence_item(project, state, item, stage, allow_media)
                 size += sum((stage / file).stat().st_size for file in result["files"])
                 require(size <= 128 * 1024**2, "EVIDENCE_LIMIT", "Evidence response exceeds 128 MiB")
-            except CrabError as error:
+            except CutonautError as error:
                 result = {key: item[key] for key in ("id", "source_id", "start_ms", "end_ms")}
                 result.update(time_space="SOURCE", status="failed" if error.exit_code == 3 else "refused",
                                files=[], warnings=[f"{error.code}: {project.redact(str(error), (stage,))[:850]}"])

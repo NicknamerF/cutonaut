@@ -3,15 +3,16 @@ import math
 import re
 import tempfile
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from .common import CrabError, file_hash, identifier, read_json, write_json
+from .common import CutonautError, file_hash, identifier, read_json, write_json
 from .media import IMAGE_SUFFIXES, MEDIA_SUFFIXES, detect_vfr, probe, summarize
 
 
-# Both releases must lock the same file when they open a CEP project.
-PROJECT_LOCK_NAME = ".crabcut.lock"
+PROJECT_LOCK_NAME = ".cutonaut.lock"
+LEGACY_PROJECT_LOCK_NAME = ".crabcut.lock"
+PROJECT_LOCK_NAMES = (LEGACY_PROJECT_LOCK_NAME, PROJECT_LOCK_NAME)
 
 
 def fingerprint_stamp(path):
@@ -24,14 +25,14 @@ class Project:
         self.root = Path(path).resolve()
         self.registry = self.root / "project.json"
         if not self.registry.is_file():
-            raise CrabError("PROJECT_NOT_FOUND", f"No project.json at {self.root}")
+            raise CutonautError("PROJECT_NOT_FOUND", f"No project.json at {self.root}")
         self.reload()
         self.checked = {}
 
     def reload(self):
         self.data = read_json(self.registry, 16 * 1024**2)
         if self.data.get("registry_version") != 1:
-            raise CrabError("PROJECT_VERSION", "Unsupported project registry")
+            raise CutonautError("PROJECT_VERSION", "Unsupported project registry")
 
     @classmethod
     def init(cls, path, project_id=None):
@@ -40,7 +41,7 @@ class Project:
         with cls.lock_at(root):
             registry = root / "project.json"
             if registry.exists():
-                raise CrabError("PROJECT_EXISTS", f"Project already exists at {root}")
+                raise CutonautError("PROJECT_EXISTS", f"Project already exists at {root}")
             data = {"registry_version": 1, "project_id": identifier(project_id or "p_" + uuid.uuid4().hex[:12]),
                     "media": {}}
             for name in ("cache", "export", "plans", "compiled", "output"):
@@ -51,18 +52,21 @@ class Project:
     @staticmethod
     @contextmanager
     def lock_at(root):
-        # OS locks are released even if the CLI is forcibly terminated.
-        with (root / PROJECT_LOCK_NAME).open("a+b") as lock:
-            lock.seek(0)
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as error:
-                raise CrabError("PROJECT_BUSY", "A Cutonaut command is using this project", exit_code=4) from error
+        # Keep the legacy lock for the entire operation so older engines also see it.
+        # Closing the handles releases OS locks, including after process termination.
+        with ExitStack() as stack:
+            for name in PROJECT_LOCK_NAMES:
+                lock = stack.enter_context((root / name).open("a+b"))
+                lock.seek(0)
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError as error:
+                    raise CutonautError("PROJECT_BUSY", "A Cutonaut command is using this project", exit_code=4) from error
             yield
 
     @property
@@ -76,19 +80,19 @@ class Project:
     def register(self, path, kind="source", media_id=None, label=None, streams=None):
         path = Path(path).resolve(strict=True)
         if os.name == "nt" and path.drive.startswith("\\\\"):
-            raise CrabError("MEDIA_LOCATION", "Media registration requires a local Windows path")
+            raise CutonautError("MEDIA_LOCATION", "Media registration requires a local Windows path")
         suffixes = {".cube"} if kind == "lut3d" else MEDIA_SUFFIXES
         if not path.is_file() or path.suffix.lower() not in suffixes:
-            raise CrabError("MEDIA_FORMAT", "Expected a supported local media file")
+            raise CutonautError("MEDIA_FORMAT", "Expected a supported local media file")
         if any(path.is_relative_to(self.root / folder)
                for folder in ("cache", "compiled", "plans", "output", "export")):
-            raise CrabError("MEDIA_LOCATION", "Register media outside generated project directories")
+            raise CutonautError("MEDIA_LOCATION", "Register media outside generated project directories")
         if len(self.media) >= 500:
-            raise CrabError("RESOURCE_LIMIT", "Media registry reached its 500-resource limit")
+            raise CutonautError("RESOURCE_LIMIT", "Media registry reached its 500-resource limit")
         default = {"source": "s", "image": "img", "video": "vid", "audio": "aud", "lut3d": "lut"}[kind]
         media_id = identifier(media_id or f"{default}_{uuid.uuid4().hex[:8]}")
         if media_id.casefold() in {key.casefold() for key in self.media}:
-            raise CrabError("DUPLICATE_ID", f"Media ID already registered: {media_id}")
+            raise CutonautError("DUPLICATE_ID", f"Media ID already registered: {media_id}")
         stamp = fingerprint_stamp(path)
         metadata = ({"lut_size": cube_size(path), "streams": [], "duration_ms": None} if kind == "lut3d"
                     else summarize(probe(path), kind == "image"))
@@ -96,24 +100,24 @@ class Project:
         audio = [s["stream_index"] for s in metadata["streams"] if s["kind"] == "audio"]
         if ((kind in {"video", "image"} and not video) or (kind == "audio" and not audio)
                 or (kind == "source" and not (audio or video))):
-            raise CrabError("INVALID_MEDIA_KIND", f"No compatible stream for {kind}")
+            raise CutonautError("INVALID_MEDIA_KIND", f"No compatible stream for {kind}")
         if kind == "image" and path.suffix.lower() not in IMAGE_SUFFIXES:
-            raise CrabError("INVALID_MEDIA_KIND", "Static image requires an image file")
+            raise CutonautError("INVALID_MEDIA_KIND", "Static image requires an image file")
         if kind in {"source", "video"}:
             for stream in video:
                 if stream["variable_fps"] is None:
                     stream["variable_fps"] = detect_vfr(path, stream["stream_index"])
         if kind not in {"image", "lut3d"} and not metadata["duration_ms"]:
-            raise CrabError("MEDIA_DURATION", "No positive media duration was reported")
+            raise CutonautError("MEDIA_DURATION", "No positive media duration was reported")
         if streams is not None and (len(set(streams)) != len(streams) or not set(streams) <= set(audio)):
-            raise CrabError("UNKNOWN_STREAM", "Select distinct audio stream indices reported by ffprobe")
+            raise CutonautError("UNKNOWN_STREAM", "Select distinct audio stream indices reported by ffprobe")
         if label is not None and not 1 <= len(label) <= 300:
-            raise CrabError("MEDIA_LABEL", "Label must contain between 1 and 300 characters")
+            raise CutonautError("MEDIA_LABEL", "Label must contain between 1 and 300 characters")
         fingerprint = file_hash(path)
         if fingerprint_stamp(path) != stamp:
-            raise CrabError("MEDIA_CHANGED", "Media changed during registration")
+            raise CutonautError("MEDIA_CHANGED", "Media changed during registration")
         if any(Path(entry["path"]) == path and entry["fingerprint"] == fingerprint for entry in self.media.values()):
-            raise CrabError("DUPLICATE_MEDIA", "This path and fingerprint are already registered")
+            raise CutonautError("DUPLICATE_MEDIA", "This path and fingerprint are already registered")
         entry = {"id": media_id, "kind": kind, "label": label or media_id, "path": str(path),
                  "fingerprint": fingerprint, "stamp": stamp, "metadata": metadata,
                  "audio_streams": audio[:1] if streams is None else list(streams)}
@@ -128,15 +132,15 @@ class Project:
     def resource(self, media_id, kinds, path=""):
         entry = self.media.get(media_id)
         if entry is None or entry["kind"] not in kinds:
-            raise CrabError("UNKNOWN_RESOURCE", f"Expected {', '.join(kinds)} ID, got {media_id}", path)
+            raise CutonautError("UNKNOWN_RESOURCE", f"Expected {', '.join(kinds)} ID, got {media_id}", path)
         if media_id not in self.checked:
             try:
                 stamp = fingerprint_stamp(entry["path"])
                 if stamp != entry["stamp"]:
                     if file_hash(entry["path"]) != entry["fingerprint"] or fingerprint_stamp(entry["path"]) != stamp:
-                        raise CrabError("MEDIA_CHANGED", f"Registered media changed: {media_id}", path)
+                        raise CutonautError("MEDIA_CHANGED", f"Registered media changed: {media_id}", path)
             except OSError as error:
-                raise CrabError("MEDIA_UNAVAILABLE", f"Registered media unavailable: {media_id}", path) from error
+                raise CutonautError("MEDIA_UNAVAILABLE", f"Registered media unavailable: {media_id}", path) from error
             self.checked[media_id] = stamp
         return entry
 
@@ -147,7 +151,7 @@ class Project:
             except OSError:
                 unchanged = False
             if not unchanged:
-                raise CrabError("MEDIA_CHANGED", f"Registered media changed while the command was running: {key}")
+                raise CutonautError("MEDIA_CHANGED", f"Registered media changed while the command was running: {key}")
 
     def redact(self, text, extras=()):
         paths = {Path(row["path"]): f"[{row['id']}]" for row in self.media.values()}
@@ -163,26 +167,31 @@ class Project:
     def safe_output(self, target):
         target = Path(target).resolve()
         if os.name == "nt" and target.drive.startswith("\\\\"):
-            raise CrabError("OUTPUT_LOCATION", "Output must use a local Windows path")
-        protected = {self.registry.resolve(), (self.root / PROJECT_LOCK_NAME).resolve()}
+            raise CutonautError("OUTPUT_LOCATION", "Output must use a local Windows path")
+        project_files = [self.registry, *(self.root / name for name in PROJECT_LOCK_NAMES)]
+        if any(target == path.resolve() or
+               (target.is_file() and path.is_file() and target.samefile(path))
+               for path in project_files):
+            raise CutonautError("PROTECTED_OUTPUT", "Cannot overwrite project registry or lock files")
+        protected = set()
         for row in self.media.values():
             source = Path(row["path"])
             protected.add(source.resolve())
             if target.is_file() and source.is_file() and target.samefile(source):
-                raise CrabError("PROTECTED_OUTPUT", "Output aliases registered media")
+                raise CutonautError("PROTECTED_OUTPUT", "Output aliases registered media")
         if target in protected:
-            raise CrabError("PROTECTED_OUTPUT", "Cannot overwrite project registry or registered media")
+            raise CutonautError("PROTECTED_OUTPUT", "Cannot overwrite registered media")
         return target
 
     def analysis(self, analysis_id):
         path = self.root / "cache" / "analysis" / "manifests" / (identifier(analysis_id) + ".json")
         if not path.is_file():
-            raise CrabError("UNKNOWN_ANALYSIS", f"No saved analysis named {analysis_id}", "/analysis_id")
+            raise CutonautError("UNKNOWN_ANALYSIS", f"No saved analysis named {analysis_id}", "/analysis_id")
         return read_json(path, 16 * 1024**2)
 
     def bind(self, doc):
         if doc["project_id"] != self.id:
-            raise CrabError("WRONG_PROJECT", f"Expected project_id {self.id}", "/project_id")
+            raise CutonautError("WRONG_PROJECT", f"Expected project_id {self.id}", "/project_id")
         return self.analysis(doc["analysis_id"])
 
     def workspace(self):
@@ -193,14 +202,14 @@ def stream_of(entry, kind, index=None, path=""):
     for stream in entry["metadata"]["streams"]:
         if stream["kind"] == kind and (index is None or index == stream["stream_index"]):
             return stream
-    raise CrabError("UNKNOWN_STREAM", f"No {kind} stream {index} in {entry['id']}", path)
+    raise CutonautError("UNKNOWN_STREAM", f"No {kind} stream {index} in {entry['id']}", path)
 
 
 def cube_size(path):
     with path.open("rb") as file:
         data = file.read(4 * 1024**2 + 1)
     if len(data) > 4 * 1024**2:
-        raise CrabError("LUT_LIMIT", "Cube LUT exceeds 4 MiB")
+        raise CutonautError("LUT_LIMIT", "Cube LUT exceeds 4 MiB")
     try:
         size = 0
         rows = 0
@@ -224,4 +233,4 @@ def cube_size(path):
             raise ValueError("Cube row count differs from LUT_3D_SIZE cubed")
         return size
     except (ValueError, UnicodeError) as error:
-        raise CrabError("INVALID_LUT", str(error)) from error
+        raise CutonautError("INVALID_LUT", str(error)) from error

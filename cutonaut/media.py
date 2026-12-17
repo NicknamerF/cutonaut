@@ -8,7 +8,7 @@ import sysconfig
 from fractions import Fraction
 from pathlib import Path
 
-from .common import CrabError
+from .common import CutonautError
 
 
 LOCAL_PROTOCOLS = "file,pipe"
@@ -27,7 +27,7 @@ def seconds(ms):
 
 def run(program, args, *, cwd=None, timeout=None, check=True):
     if not shutil.which(program):
-        raise CrabError("MISSING_TOOL", f"{program} was not found on PATH", exit_code=3)
+        raise CutonautError("MISSING_TOOL", f"{program} was not found on PATH", exit_code=3)
     with subprocess.Popen([program, *map(str, args)], cwd=cwd, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         try:
@@ -35,7 +35,7 @@ def run(program, args, *, cwd=None, timeout=None, check=True):
         except subprocess.TimeoutExpired as error:
             process.kill()
             process.communicate()
-            raise CrabError("MEDIA_TIMEOUT", f"{program} did not finish its probe within {timeout}s", exit_code=3) from error
+            raise CutonautError("MEDIA_TIMEOUT", f"{program} did not finish its probe within {timeout}s", exit_code=3) from error
         except BaseException:
             process.kill()
             process.communicate()
@@ -43,7 +43,7 @@ def run(program, args, *, cwd=None, timeout=None, check=True):
         out = stdout.decode("utf-8", errors="replace")
         err = stderr.decode("utf-8", errors="replace")
         if check and process.returncode:
-            raise CrabError("MEDIA_PROCESS_FAILED", f"{program}: {err.strip()[-2600:]}", exit_code=3)
+            raise CutonautError("MEDIA_PROCESS_FAILED", f"{program}: {err.strip()[-2600:]}", exit_code=3)
         return process.returncode, out, err
 
 

@@ -1,15 +1,12 @@
 """Rasterize styled CEP text without interpreting user content as markup."""
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from functools import lru_cache
-from itertools import groupby
+from itertools import groupby, pairwise
 
-import regex
 from PIL import Image, ImageDraw, ImageFont
+from uniseg.graphemecluster import grapheme_cluster_boundaries
 
 from .timeline import require
-
-
-graphemes = regex.compile(r"\X").finditer
 
 
 def counter_text(counter, value):
@@ -36,15 +33,14 @@ def rasterize(payload, content, width, height, canvas_height, local, font, bold_
     size = max(6, round(canvas_height * payload.get("size_rel", .045)))
     outline = round(canvas_height * payload.get("outline_rel", .002))
     style = (payload.get("color", "#FFFFFF"), size, False)
-    clusters = list(graphemes(content))
-    visible = int(len(clusters) * payload.get("reveal_fraction", 1))
+    boundaries = list(grapheme_cluster_boundaries(content))
+    visible = int(max(0, len(boundaries)-1) * payload.get("reveal_fraction", 1))
     spans = payload.get("spans", [])
     highlights = [row for row in payload.get("highlights", []) if row["start_ms"] <= local < row["end_ms"]]
     image = Image.new("RGBA", (width, height))
     draw = ImageDraw.Draw(image)
 
-    def format_cluster(match):
-        index = match.start()
+    def format_cluster(index):
         span = next((row for row in spans if row["start_char"] <= index < row["end_char"]), {})
         fill = span.get("color", style[0])
         for row in highlights:
@@ -63,12 +59,12 @@ def rasterize(payload, content, width, height, canvas_height, local, font, bold_
         return sum(row[3] for row in runs(line))
 
     lines = [[]]
-    for index, match in enumerate(clusters):
-        text = match.group()
+    for index, (start, end) in enumerate(pairwise(boundaries)):
+        text = content[start:end]
         if text in ("\n", "\r\n"):
             lines.append([])
             continue
-        entry = (text.replace("\t", "    "), format_cluster(match), index < visible)
+        entry = (text.replace("\t", "    "), format_cluster(start), index < visible)
         lines[-1].append(entry)
         if advance(lines[-1]) + 2*outline <= width:
             continue
