@@ -1,0 +1,120 @@
+{
+  "kind": "analysis_manifest",
+  "protocol_version": "1.1",
+  "project_id": "cutonaut_demo",
+  "analysis_id": "a_e99d66efd229e4ee60a5",
+  "sources": [
+    {
+      "source_id": "demo_source",
+      "label": "demo_source",
+      "fingerprint": "sha256:0b7bb096ef465f1173313a984d3a8e04116aaa6e3aa09a71a556372027154b53",
+      "duration_ms": 4000,
+      "format": "mov,mp4,m4a,3gp,3g2,mj2",
+      "start_seconds": "0",
+      "video": {
+        "stream_index": 0,
+        "kind": "video",
+        "codec": "h264",
+        "offset_ms": 0,
+        "start_pts": 0,
+        "time_base": "1/12288",
+        "start_seconds": "0",
+        "duration_ms": 4000,
+        "display_width": 640,
+        "display_height": 360,
+        "fps_num": 24,
+        "fps_den": 1,
+        "variable_fps": null,
+        "rotation_deg": 0,
+        "color_transfer": null,
+        "color_primaries": null,
+        "color_space": null,
+        "color_range": null
+      },
+      "audio": [
+        {
+          "stream_index": 1,
+          "kind": "audio",
+          "codec": "aac",
+          "offset_ms": 0,
+          "start_pts": 0,
+          "time_base": "1/48000",
+          "start_seconds": "0",
+          "duration_ms": 4000,
+          "channels": 1,
+          "sample_rate_hz": 48000,
+          "channel_layout": "mono"
+        }
+      ]
+    }
+  ],
+  "features": {
+    "transcript": {
+      "status": "not_run",
+      "method": "faster-whisper",
+      "version": null,
+      "ctranslate2": null,
+      "devices": {},
+      "model_fingerprints": null,
+      "language": null,
+      "coverage": []
+    },
+    "word_times": {
+      "status": "not_run",
+      "accuracy": "estimated",
+      "coverage": []
+    },
+    "audio_metrics": {
+      "status": "ready",
+      "method": "mono_16k_rms_peak",
+      "window_ms": 250,
+      "coverage": [
+        {
+          "source_id": "demo_source",
+          "start_ms": 0,
+          "end_ms": 4000,
+          "stream_index": 1
+        }
+      ]
+    },
+    "silence": {
+      "status": "ready",
+      "coverage": [
+        {
+          "source_id": "demo_source",
+          "start_ms": 0,
+          "end_ms": 4000,
+          "stream_index": 1
+        }
+      ]
+    },
+    "scene_changes": {
+      "status": "ready",
+      "method": "ffmpeg_scene_4fps",
+      "coverage": [
+        {
+          "source_id": "demo_source",
+          "start_ms": 0,
+          "end_ms": 4000,
+          "stream_index": 0
+        }
+      ]
+    },
+    "speakers": {
+      "status": "not_run"
+    },
+    "sound_events": {
+      "status": "not_run"
+    }
+  },
+  "review_parts": [
+    {
+      "part_id": "r00001",
+      "source_id": "demo_source",
+      "start_ms": 0,
+      "end_ms": 4000,
+      "file": "review/r00001.txt",
+      "bytes": 116
+    }
+  ]
+}

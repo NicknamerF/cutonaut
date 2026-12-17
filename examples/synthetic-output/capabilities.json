@@ -1,0 +1,194 @@
+{
+  "kind": "capabilities",
+  "protocol_version": "1.1",
+  "engine_version": "0.1.0",
+  "supported_protocol_versions": [
+    "1.0",
+    "1.1",
+    "1.2"
+  ],
+  "project_id": "cutonaut_demo",
+  "features": {
+    "video_effects": [
+      "crop",
+      "color",
+      "zoom",
+      "fade_video",
+      "blur_region",
+      "caption",
+      "image_overlay"
+    ],
+    "audio_effects": [
+      "gain",
+      "mute",
+      "gain_ramp",
+      "fade_audio",
+      "highpass",
+      "lowpass",
+      "eq_band",
+      "compressor",
+      "denoise"
+    ],
+    "overlays": [
+      "caption",
+      "image_overlay"
+    ],
+    "audio_bed": true,
+    "transitions": [
+      "cut",
+      "crossfade"
+    ],
+    "evidence": [
+      "word_transcript",
+      "audio_metrics",
+      "event_list",
+      "contact_sheet",
+      "audio_excerpt",
+      "video_excerpt"
+    ],
+    "master_normalization": [
+      "off",
+      "two_pass"
+    ],
+    "composition": {
+      "video_items": [
+        "video",
+        "image",
+        "solid",
+        "text"
+      ],
+      "audio_items": [
+        "audio",
+        "tone"
+      ],
+      "video_effects": [
+        "color"
+      ],
+      "audio_effects": [
+        "gain",
+        "mute",
+        "gain_ramp",
+        "fade_audio",
+        "highpass",
+        "lowpass",
+        "eq_band",
+        "compressor",
+        "denoise",
+        "delay",
+        "reverb",
+        "pitch_shift"
+      ],
+      "animations": {
+        "video": [
+          "opacity",
+          "transform.x",
+          "transform.y",
+          "transform.rotation_deg"
+        ],
+        "audio": [
+          "audio.gain_db",
+          "audio.pan"
+        ],
+        "1.2_track_and_bus": [
+          "gain_db"
+        ],
+        "interpolation": [
+          "linear",
+          "step",
+          "ease_in",
+          "ease_out",
+          "ease_in_out"
+        ]
+      },
+      "retime_video": [
+        "rate",
+        "hold",
+        "ramp"
+      ],
+      "retime_audio": [
+        "rate"
+      ],
+      "masks": [
+        "rect",
+        "ellipse"
+      ],
+      "video_track_transitions": [
+        "crossfade"
+      ],
+      "ducking": true,
+      "delivery_1.2": [
+        "chapters",
+        "subtitles",
+        "stills",
+        "stems"
+      ],
+      "tail_1.2": true,
+      "video_items_1.2": [
+        "adjustment",
+        "sequence_video"
+      ],
+      "audio_items_1.2": [
+        "sequence_audio"
+      ],
+      "color_effects_1.2": [
+        "color",
+        "exposure",
+        "lut3d"
+      ],
+      "spatial_effects_1.2": [
+        "corner_pin"
+      ],
+      "sequence_retime_1.2": [
+        "rate=1"
+      ]
+    }
+  },
+  "limitations": {
+    "max_items": 500,
+    "max_keyframes": 32,
+    "max_tracks_per_type": 12,
+    "max_duration_ms": 14400000,
+    "max_pixels": 8294400,
+    "max_excerpt_ms": 60000,
+    "max_reverse_source_ms": 7500,
+    "max_expanded_items": 1800,
+    "max_sequence_depth": 3,
+    "max_sequences": 16,
+    "audio_dsp_full_element_only": true
+  },
+  "hardware": {
+    "ffmpeg": "ffmpeg version 7.1-essentials_build-www.gyan.dev Copyright (c) 2000-2024 the FFmpeg developers",
+    "ffprobe": "ffprobe version 7.1-essentials_build-www.gyan.dev Copyright (c) 2007-2024 the FFmpeg developers",
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 4060",
+        "memory_mib": 8188,
+        "driver": "610.88"
+      }
+    ],
+    "nvenc": true,
+    "libx264": true,
+    "asr_installed": true,
+    "cuda_devices": 1,
+    "cuda_compute_types": [
+      "bfloat16",
+      "float16",
+      "float32",
+      "int8",
+      "int8_bfloat16",
+      "int8_float16",
+      "int8_float32"
+    ]
+  },
+  "fonts": [
+    {
+      "font_id": "default",
+      "label": "System sans with Cyrillic"
+    }
+  ],
+  "assets": [],
+  "edit_plan_schema": {
+    "file": "edit-plan.schema.json",
+    "draft": "2020-12"
+  }
+}

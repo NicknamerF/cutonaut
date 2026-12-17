@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cutonaut"
+version = "0.1.0"
+description = "Local video editing and analysis using Cutonaut Edit Protocol (CEP)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["jsonschema==4.26.0", "numpy==2.4.2"]
+
+[project.optional-dependencies]
+asr = ["faster-whisper==1.2.1", "ctranslate2==4.7.1"]
+cuda = [
+    "nvidia-cublas-cu12==12.9.2.10; sys_platform == 'win32'",
+    "nvidia-cuda-nvrtc-cu12==12.9.86; sys_platform == 'win32'",
+    "nvidia-cudnn-cu12==9.1.0.70; sys_platform == 'win32'",
+]
+test = ["pytest==9.0.2"]
+
+[project.scripts]
+cutonaut = "cutonaut.cli:main"
+
+[tool.setuptools]
+packages = ["cutonaut"]
+
+[tool.setuptools.package-data]
+cutonaut = ["schemas/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

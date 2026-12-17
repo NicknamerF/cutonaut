@@ -1,0 +1,45 @@
+{
+  "protocol_version": "1.1",
+  "project_id": "cutonaut_demo",
+  "analysis_id": "a_e99d66efd229e4ee60a5",
+  "request_id": "demo_evidence",
+  "kind": "evidence_response",
+  "items": [
+    {
+      "id": "level",
+      "source_id": "demo_source",
+      "start_ms": 0,
+      "end_ms": 1500,
+      "time_space": "SOURCE",
+      "status": "ready",
+      "files": [
+        "level.json"
+      ],
+      "warnings": [],
+      "metadata": {
+        "selection": "intersecting_half_open_intervals",
+        "range_loudness_ebu_r128": {
+          "lufs": -21.8,
+          "true_peak_dbtp": -17.61,
+          "lra": 0.0
+        }
+      }
+    },
+    {
+      "id": "shots",
+      "source_id": "demo_source",
+      "start_ms": 0,
+      "end_ms": 3950,
+      "time_space": "SOURCE",
+      "status": "ready",
+      "files": [
+        "shots.jpg",
+        "shots-index.json"
+      ],
+      "warnings": [],
+      "metadata": {
+        "timing": "nominal sampling, see index"
+      }
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cutonaut.local/schemas/capabilities.schema.json",
+  "title": "Cutonaut Edit Protocol (CEP) · capabilities",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "const": "capabilities"
+    },
+    "protocol_version": {
+      "enum": [
+        "1.0",
+        "1.1",
+        "1.2"
+      ]
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "engine_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 30
+    },
+    "supported_protocol_versions": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "1.0",
+          "1.1",
+          "1.2"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 3
+    },
+    "features": {
+      "type": "object"
+    },
+    "limitations": {
+      "type": "object"
+    },
+    "hardware": {
+      "type": "object"
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "minItems": 0,
+      "maxItems": 500
+    },
+    "fonts": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "minItems": 0,
+      "maxItems": 500
+    },
+    "edit_plan_schema": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "kind",
+    "protocol_version",
+    "engine_version",
+    "supported_protocol_versions",
+    "features",
+    "limitations",
+    "hardware",
+    "assets",
+    "fonts",
+    "edit_plan_schema"
+  ],
+  "additionalProperties": false
+}

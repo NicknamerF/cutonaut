@@ -1,0 +1,182 @@
+{
+  "kind": "render_report",
+  "protocol_version": "1.1",
+  "project_id": "cutonaut_demo",
+  "analysis_id": "a_e99d66efd229e4ee60a5",
+  "plan_id": "demo_cut",
+  "render_id": "r_52f5b57190f3429d",
+  "engine_version": "0.1.0",
+  "status": "success",
+  "output_duration_ms": 3417,
+  "timeline": [
+    {
+      "item_id": "second",
+      "track_id": "video",
+      "type": "video",
+      "output_start_ms": 0.0,
+      "output_end_ms": 2000.0,
+      "start_frame": 0,
+      "end_frame": 48,
+      "clip_id": "second",
+      "source_id": "demo_source",
+      "streams": [
+        0
+      ],
+      "fingerprint": "sha256:0b7bb096ef465f1173313a984d3a8e04116aaa6e3aa09a71a556372027154b53",
+      "retime": [
+        {
+          "element_start_ms": 0.0,
+          "duration_ms": 2000.0,
+          "source_start_ms": 2200.0,
+          "source_end_ms": 3900.0,
+          "from_rate": 0.85,
+          "to_rate": 0.85
+        }
+      ],
+      "effects": []
+    },
+    {
+      "item_id": "first",
+      "track_id": "video",
+      "type": "video",
+      "output_start_ms": 1800.0,
+      "output_end_ms": 3383.333333,
+      "start_frame": 44,
+      "end_frame": 82,
+      "clip_id": "first",
+      "transition_in_ms": 200.0,
+      "source_id": "demo_source",
+      "streams": [
+        0
+      ],
+      "fingerprint": "sha256:0b7bb096ef465f1173313a984d3a8e04116aaa6e3aa09a71a556372027154b53",
+      "retime": [
+        {
+          "element_start_ms": 0.0,
+          "duration_ms": 1583.3333333333333,
+          "source_start_ms": 100.0,
+          "source_end_ms": 2000.0,
+          "from_rate": 1.2,
+          "to_rate": 1.2
+        }
+      ],
+      "effects": []
+    },
+    {
+      "item_id": "intro",
+      "track_id": "overlays",
+      "type": "text",
+      "output_start_ms": 100.0,
+      "output_end_ms": 1550.0,
+      "start_frame": 3,
+      "end_frame": 38,
+      "effects": []
+    },
+    {
+      "item_id": "second",
+      "track_id": "audio",
+      "type": "audio",
+      "output_start_ms": 0.0,
+      "output_end_ms": 2000.0,
+      "start_sample": 0,
+      "end_sample": 96000,
+      "clip_id": "second",
+      "source_id": "demo_source",
+      "streams": [
+        1
+      ],
+      "fingerprint": "sha256:0b7bb096ef465f1173313a984d3a8e04116aaa6e3aa09a71a556372027154b53",
+      "retime": [
+        {
+          "element_start_ms": 0.0,
+          "duration_ms": 2000.0,
+          "source_start_ms": 2200.0,
+          "source_end_ms": 3900.0,
+          "from_rate": 0.85,
+          "to_rate": 0.85
+        }
+      ],
+      "effects": []
+    },
+    {
+      "item_id": "first",
+      "track_id": "audio",
+      "type": "audio",
+      "output_start_ms": 1800.0,
+      "output_end_ms": 3383.333333,
+      "start_sample": 86400,
+      "end_sample": 162400,
+      "clip_id": "first",
+      "transition_in_ms": 200.0,
+      "source_id": "demo_source",
+      "streams": [
+        1
+      ],
+      "fingerprint": "sha256:0b7bb096ef465f1173313a984d3a8e04116aaa6e3aa09a71a556372027154b53",
+      "retime": [
+        {
+          "element_start_ms": 0.0,
+          "duration_ms": 1583.3333333333333,
+          "source_start_ms": 100.0,
+          "source_end_ms": 2000.0,
+          "from_rate": 1.2,
+          "to_rate": 1.2
+        }
+      ],
+      "effects": []
+    }
+  ],
+  "audio_metrics": {
+    "status": "measured",
+    "pre_master_lufs": -21.66,
+    "pre_master_true_peak_dbtp": -18.02,
+    "final_lufs": -16.02,
+    "final_true_peak_dbtp": -12.36,
+    "final_lra_lu": 0.1,
+    "applied_master_gain_db": 5.66,
+    "target_lufs": -16,
+    "true_peak_limit_dbtp": -1.5
+  },
+  "diagnostics": [],
+  "profile": {
+    "width": 640,
+    "height": 360,
+    "fps_num": 24,
+    "fps_den": 1,
+    "container": "mp4",
+    "video_codec": "h264",
+    "quality": "standard",
+    "audio_codec": "aac",
+    "audio_sample_rate_hz": 48000,
+    "audio_channels": 2,
+    "background": "#000000",
+    "is_preview": false,
+    "output_start_frame": 0,
+    "output_end_frame": 82,
+    "range_start_ms": 0.0,
+    "encoder": "h264_nvenc",
+    "ffmpeg": "ffmpeg version 7.1-essentials_build-www.gyan.dev Copyright (c) 2000-2024 the FFmpeg developers",
+    "frames": 82,
+    "audio_start_seconds": "0.000000"
+  },
+  "cache": {
+    "video_hits": 0,
+    "video_built": 5,
+    "audio_hits": 2,
+    "audio_built": 0
+  },
+  "fingerprint": "sha256:d8180e9825d69b14abf4223fcbf149ac907cd33d1f2c6fbf88dcafe3d50b0f1e",
+  "artifacts": [
+    {
+      "kind": "video",
+      "file": "demo_cut-final.mp4"
+    }
+  ],
+  "timings": {
+    "video_s": 1.656,
+    "mix_s": 0.016,
+    "master_and_qc_s": 0.484,
+    "delivery_s": 0.0,
+    "elapsed_s": 2.75
+  }
+}

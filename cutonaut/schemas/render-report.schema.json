@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cutonaut.local/schemas/render-report.schema.json",
+  "title": "Cutonaut Edit Protocol (CEP) · render_report",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "const": "render_report"
+    },
+    "protocol_version": {
+      "enum": [
+        "1.0",
+        "1.1",
+        "1.2"
+      ]
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "analysis_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "plan_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "engine_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 30
+    },
+    "status": {
+      "enum": [
+        "success",
+        "warning",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "output_duration_ms": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 14400000,
+          "description": "ms"
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "minItems": 0,
+      "maxItems": 3000
+    },
+    "audio_metrics": {
+      "type": "object"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "minItems": 0,
+      "maxItems": 3000
+    },
+    "profile": {
+      "type": "object"
+    },
+    "timings": {
+      "type": "object"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "minItems": 0,
+      "maxItems": 150
+    },
+    "fingerprint": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "render_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "cache": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "kind",
+    "protocol_version",
+    "project_id",
+    "analysis_id",
+    "plan_id",
+    "engine_version",
+    "status",
+    "output_duration_ms",
+    "timeline",
+    "audio_metrics",
+    "diagnostics"
+  ],
+  "additionalProperties": false
+}

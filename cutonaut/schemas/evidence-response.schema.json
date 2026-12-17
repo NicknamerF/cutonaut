@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cutonaut.local/schemas/evidence-response.schema.json",
+  "title": "Cutonaut Edit Protocol (CEP) · evidence_response",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "const": "evidence_response"
+    },
+    "protocol_version": {
+      "enum": [
+        "1.0",
+        "1.1",
+        "1.2"
+      ]
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "analysis_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,80}$"
+          },
+          "source_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,80}$"
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 14400000,
+            "description": "ms"
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 14400000,
+            "description": "ms"
+          },
+          "time_space": {
+            "const": "SOURCE"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "partial",
+              "refused",
+              "failed"
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 150
+            },
+            "minItems": 0,
+            "maxItems": 61
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "minItems": 0,
+            "maxItems": 20
+          },
+          "metadata": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "source_id",
+          "start_ms",
+          "end_ms",
+          "status",
+          "files",
+          "time_space"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 20
+    }
+  },
+  "required": [
+    "kind",
+    "protocol_version",
+    "project_id",
+    "analysis_id",
+    "request_id",
+    "items"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,13 @@
+{
+  "kind": "evidence_request",
+  "protocol_version": "1.1",
+  "project_id": "cutonaut_demo",
+  "analysis_id": "DEMO_ANALYSIS_ID",
+  "request_id": "demo_evidence",
+  "items": [
+    {"id": "level", "type": "audio_metrics", "source_id": "demo_source", "stream_index": 1,
+     "start_ms": 0, "end_ms": 1500},
+    {"id": "shots", "type": "contact_sheet", "source_id": "demo_source", "start_ms": 0, "end_ms": 3950,
+     "step_ms": 1000}
+  ]
+}

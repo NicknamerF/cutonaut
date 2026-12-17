@@ -1,0 +1,334 @@
+import importlib.metadata
+import re
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+
+from . import __version__
+from .asr_worker import CudaWorker, infer_model, load_model
+from .common import CrabError, digest, notice, read_json, timestamp, write_json
+from .media import ffmpeg, hardware, media_input, seconds
+from .project import stream_of
+
+
+CHUNK_MS = 300000
+AUDIO_RATE = 16000
+FRAME_EVENT = re.compile(r"pts_time:([0-9.e+-]+)")
+
+
+def decode_audio(entry, stream, start, end, path):
+    duration = end - start
+    ffmpeg([*media_input(entry["path"], start), "-map", f"0:{stream}", "-vn",
+            "-af", f"aresample={AUDIO_RATE}:async=1:first_pts=0,apad",
+            "-t", seconds(duration), "-ac", "1", "-f", "f32le", path])
+    return np.fromfile(path, dtype="<f4")
+
+
+def audio_windows(signal, start, end):
+    step = AUDIO_RATE // 4
+    rows = []
+    for offset in range(0, len(signal), step):
+        samples = signal[offset:offset + step]
+        rms = float(np.sqrt(np.mean(samples * samples, dtype=np.float64)))
+        peak = float(np.abs(samples).max())
+        t0 = start + offset * 1000 // AUDIO_RATE
+        t1 = min(end, t0 + round(len(samples) * 1000 / AUDIO_RATE))
+        rows.append({"start_ms": t0, "end_ms": t1,
+                     "rms_dbfs": round(20 * np.log10(rms), 2) if rms else None,
+                     "sample_peak_dbfs": round(20 * np.log10(peak), 2) if peak else None,
+                     "near_clip_fraction": round(float(np.mean(np.abs(samples) >= .999)), 5)})
+    return rows
+
+
+def scenes(entry, stream, start, end):
+    _, _, stderr = ffmpeg([*media_input(entry["path"], start), "-map", f"0:{stream}", "-an",
+                          "-t", seconds(end - start), "-vf",
+                          f"trim=duration={seconds(end - start)},fps=4,scale=256:-2,select='gt(scene,0.35)',showinfo",
+                          "-f", "null", "-"], level="info")
+    return [start + round(float(match) * 1000) for match in FRAME_EVENT.findall(stderr)]
+
+
+class Transcriber:
+    def __init__(self, model, device, language, prompt):
+        self.path = Path(model).resolve()
+        if not (self.path / "model.bin").is_file() or not (self.path / "tokenizer.json").is_file():
+            raise CrabError("ASR_MODEL_REQUIRED", "Provide a local Faster Whisper directory with model.bin and tokenizer.json",
+                            exit_code=3)
+        self.language = language
+        self.prompt = prompt
+        self.worker = None
+        self.auto = device == "auto"
+        self.device = ("cuda" if hardware()["cuda_devices"] else "cpu") if self.auto else device
+        if self.device == "cpu" and self.auto:
+            notice("CUDA not available for Faster Whisper. Using CPU (int8).")
+        try:
+            self.load()
+        except ImportError as error:
+            raise CrabError("ASR_NOT_INSTALLED", "Install cutonaut[asr] in a supported Python environment",
+                            exit_code=3) from error
+        except (RuntimeError, ValueError, OSError) as error:
+            self.fallback(error)
+
+    def load(self):
+        self.compute_type = "int8_float16" if self.device == "cuda" else "int8"
+        if self.device == "cuda":
+            self.worker = CudaWorker(self.path, self.language, self.prompt, self.compute_type)
+        else:
+            self.model = load_model(self.path, self.device, self.compute_type)
+
+    def close(self):
+        if self.worker:
+            self.worker.close()
+            self.worker = None
+
+    def fallback(self, error):
+        self.close()
+        if not self.auto or self.device != "cuda":
+            raise CrabError("ASR_FAILED", f"Faster Whisper {self.device}: {error}", exit_code=3) from error
+        notice(f"CUDA ASR failed ({error}). Using CPU (int8).")
+        self.device = "cpu"
+        try:
+            self.load()
+        except (ImportError, RuntimeError, ValueError, OSError) as fallback_error:
+            raise CrabError("ASR_FAILED", str(fallback_error), exit_code=3) from fallback_error
+
+    def infer(self, samples, probe=False):
+        if self.worker:
+            return self.worker.transcribe(samples, probe)
+        return infer_model(self.model, samples, self.language, self.prompt, probe)
+
+    def transcribe(self, samples, probe=False):
+        try:
+            return self.infer(samples, probe)
+        except (RuntimeError, ValueError, OSError) as error:
+            self.fallback(error)
+            try:
+                return self.infer(samples, probe)
+            except (RuntimeError, ValueError, OSError) as fallback_error:
+                raise CrabError("ASR_FAILED", str(fallback_error), exit_code=3) from fallback_error
+
+
+def verify_asr(model, device):
+    began = time.monotonic()
+    transcriber = Transcriber(model, device, "en", None)
+    try:
+        sample = np.sin(np.arange(AUDIO_RATE, dtype=np.float32) * np.float32(2 * np.pi * 440 / AUDIO_RATE)) * .05
+        transcriber.transcribe(sample, probe=True)
+    finally:
+        transcriber.close()
+    return {"device": transcriber.device, "compute_type": transcriber.compute_type,
+            "elapsed_s": round(time.monotonic() - began, 3)}
+
+
+def transcript_rows(segments, base, start, end, entry, stream):
+    records = []
+    for segment in segments:
+        words = []
+        for word in segment["words"] or ():
+            low, high = (base + round(value * 1000) for value in (word["start"], word["end"]))
+            if start <= (low + high) / 2 < end:
+                words.append({"start_ms": max(0, low), "end_ms": min(entry["metadata"]["duration_ms"], high),
+                              "text": word["word"], "probability": word["probability"]})
+        low, high = (base + round(value * 1000) for value in (segment["start"], segment["end"]))
+        if words:
+            low, high = words[0]["start_ms"], words[-1]["end_ms"]
+            text = "".join(word["text"] for word in words).strip()
+        elif segment["words"] or not (start <= (low + high) / 2 < end):
+            continue
+        else:
+            text = segment["text"].strip()
+        if not text:
+            continue
+        source_id = entry["id"]
+        records.append({"segment_id": f"seg_{digest([source_id, stream, low, high, text])[:18]}",
+                        "source_id": source_id, "stream_index": stream, "start_ms": max(0, low),
+                        "end_ms": min(entry["metadata"]["duration_ms"], high), "text": text,
+                        "words": words, "speaker_id": None, "avg_logprob": segment["avg_logprob"],
+                        "no_speech_probability": segment["no_speech_prob"]})
+    return records
+
+
+def feature(status, **extra):
+    return {"status": status, **extra}
+
+
+def model_key(path):
+    root = Path(path).resolve()
+    files = ("model.bin", "config.json", "tokenizer.json", "preprocessor_config.json", "vocabulary.json", "vocabulary.txt")
+    from .common import file_hash
+    return {name: file_hash(root / name) for name in files if (root / name).is_file()}
+
+
+def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
+            device="auto", language=None, prompt=None):
+    if not skip_asr and not model:
+        raise CrabError("ASR_MODEL_REQUIRED", "Use --model to select local weights or --skip-asr", exit_code=3)
+    if skip_asr and model:
+        raise CrabError("ASR_OPTIONS", "Choose either --model or --skip-asr")
+    if model and not all((Path(model) / file).is_file() for file in ("model.bin", "config.json", "tokenizer.json")):
+        raise CrabError("ASR_MODEL_REQUIRED", "Expected local model.bin, config.json and tokenizer.json", exit_code=3)
+    model_stamp = model_key(model) if model else None
+    try:
+        asr_version = (importlib.metadata.version("faster-whisper"),
+                       importlib.metadata.version("ctranslate2")) if model else None
+    except importlib.metadata.PackageNotFoundError as error:
+        raise CrabError("ASR_NOT_INSTALLED", "Install cutonaut[asr] to transcribe", exit_code=3) from error
+    selected = sources or [key for key, entry in project.media.items() if entry["kind"] == "source"]
+    if not selected or len(selected) != len(set(selected)):
+        raise CrabError("ANALYSIS_SOURCES", "Select one or more distinct sources")
+    entries = [project.resource(source, ("source",)) for source in selected]
+    if streams is not None:
+        if len(entries) != 1 or len(streams) != len(set(streams)) or len(streams) > 8:
+            raise CrabError("ANALYSIS_STREAMS", "Choose up to eight distinct audio streams of one selected source")
+        for index in streams:
+            stream_of(entries[0], "audio", index)
+        entries = [{**entries[0], "audio_streams": list(streams)}]
+    root = project.root / "cache" / "analysis"
+    chunks = {}
+    transcriber = None
+    asr_used = {}
+    cached_count = 0
+    processed_count = 0
+    processed_ms = 0
+    started = time.monotonic()
+    for entry in entries:
+        source = entry["id"]
+        duration = entry["metadata"]["duration_ms"]
+        video = next((stream for stream in entry["metadata"]["streams"] if stream["kind"] == "video"), None)
+        chunks[source] = []
+        basic_key = digest([__version__, "metrics-2", entry["fingerprint"], entry["audio_streams"], video])
+        asr_key = digest([__version__, basic_key, asr_version, model_stamp, device, language, prompt]) if model else None
+        for start in range(0, duration, CHUNK_MS):
+            end = min(start + CHUNK_MS, duration)
+            metrics_path = root / "metrics" / basic_key / f"{start}.json"
+            words_path = root / "asr" / asr_key / f"{start}.json" if asr_key and entry["audio_streams"] else None
+            chunks[source].append({"start_ms": start, "end_ms": end,
+                                   "metrics": metrics_path.relative_to(root).as_posix(),
+                                   "words": words_path.relative_to(root).as_posix() if words_path else None})
+            if metrics_path.is_file() and (words_path is None or words_path.is_file()):
+                cached_count += 1
+                if words_path:
+                    old = read_json(words_path, 32 * 1024**2)
+                    for row in old["tracks"].values():
+                        asr_used[row["device"]] = row["compute_type"]
+                continue
+            processed_count += 1
+            with tempfile.TemporaryDirectory(prefix="analysis-", dir=project.root / "cache") as work:
+                tmp = Path(work) / "audio.f32"
+                if not metrics_path.is_file():
+                    metrics = {"audio": {}, "events": []}
+                    for stream in entry["audio_streams"]:
+                        signal = decode_audio(entry, stream, start, end, tmp)
+                        rows = audio_windows(signal, start, end)
+                        metrics["audio"][str(stream)] = rows
+                        silence = None
+                        for row in [*rows, {"start_ms": end, "rms_dbfs": 0}]:
+                            peak = row["rms_dbfs"]
+                            if peak is None or peak < -50:
+                                silence = row["start_ms"] if silence is None else silence
+                            elif silence is not None:
+                                if row["start_ms"] - silence >= 500:
+                                    metrics["events"].append({"type": "silence", "stream_index": stream,
+                                                              "start_ms": silence, "end_ms": row["start_ms"],
+                                                              "detector": "mono_rms_250ms_below_-50dBFS"})
+                                silence = None
+                    if video:
+                        for stamp in scenes(entry, video["stream_index"], start, end):
+                            metrics["events"].append({"type": "scene_change", "timestamp_ms": stamp,
+                                                      "detector": "ffmpeg_scene_4fps_0.35"})
+                    project.assert_stable()
+                    write_json(metrics_path, metrics)
+                if words_path is not None and not words_path.is_file():
+                    transcriber = transcriber or Transcriber(model, device, language, prompt)
+                    tracks = {}
+                    for stream in entry["audio_streams"]:
+                        first, last = max(0, start - 5000), min(duration, end + 5000)
+                        signal = decode_audio(entry, stream, first, last, tmp)
+                        segments, detected = transcriber.transcribe(signal)
+                        tracks[str(stream)] = {"language": detected, "device": transcriber.device,
+                                               "compute_type": transcriber.compute_type,
+                                               "rows": transcript_rows(segments, first, start, end, entry, stream)}
+                        asr_used[transcriber.device] = transcriber.compute_type
+                    project.assert_stable()
+                    write_json(words_path, {"tracks": tracks})
+            processed_ms += end - start
+            elapsed = time.monotonic() - started
+            factor = elapsed * 1000 / processed_ms
+            eta = (duration - end) / 1000 * factor
+            notice(f"Analysis {source}: {timestamp(end)} / {timestamp(duration)} "
+                   f"(elapsed {elapsed:.1f}s, ETA ~{eta:.0f}s, RTF {factor:.3f})")
+    has_audio = any(entry["audio_streams"] for entry in entries)
+    has_video = any(any(s["kind"] == "video" for s in entry["metadata"]["streams"]) for entry in entries)
+    audio_coverage, video_coverage, word_coverage = [], [], []
+    for entry in entries:
+        scope = {"source_id": entry["id"], "start_ms": 0, "end_ms": entry["metadata"]["duration_ms"]}
+        for stream in entry["audio_streams"]:
+            row = {**scope, "stream_index": stream}
+            audio_coverage.append(row)
+            if asr_used:
+                word_coverage.append(row)
+        video = next((stream for stream in entry["metadata"]["streams"] if stream["kind"] == "video"), None)
+        if video:
+            video_coverage.append({**scope, "stream_index": video["stream_index"]})
+    asr = feature("ready" if asr_used else "not_run", method="faster-whisper",
+                  version=asr_version[0] if asr_version else None, ctranslate2=asr_version[1] if asr_version else None,
+                  devices=asr_used, model_fingerprints=model_stamp, language=language, coverage=word_coverage)
+    features = {"transcript": asr, "word_times": feature(asr["status"], accuracy="estimated", coverage=word_coverage),
+                "audio_metrics": feature("ready" if has_audio else "unavailable", method="mono_16k_rms_peak",
+                                         window_ms=250, coverage=audio_coverage),
+                "silence": feature("ready" if has_audio else "unavailable", coverage=audio_coverage),
+                "scene_changes": feature("ready" if has_video else "unavailable", method="ffmpeg_scene_4fps",
+                                         coverage=video_coverage),
+                "speakers": feature("not_run"), "sound_events": feature("not_run")}
+    key = digest([project.id, chunks, features])[:20]
+    revision = {"analysis_id": f"a_{key}", "sources": selected, "chunks": chunks, "features": features,
+                "fingerprints": {entry["id"]: entry["fingerprint"] for entry in entries},
+                "audio_streams": {entry["id"]: entry["audio_streams"] for entry in entries}}
+    project.assert_stable()
+    write_json(root / "manifests" / f"a_{key}.json", revision)
+    if transcriber:
+        transcriber.close()
+    elapsed = time.monotonic() - started
+    return {"analysis_id": revision["analysis_id"], "features": features, "cached_chunks": cached_count,
+            "processed_chunks": processed_count, "processed_media_ms": processed_ms, "elapsed_s": round(elapsed, 3),
+            "rtf": round(elapsed * 1000 / processed_ms, 5) if processed_ms else None}
+
+
+def rows_for(project, state, source, kind, start, end, stream=None):
+    root = project.root / "cache" / "analysis"
+    previous_word = None
+    for part in state["chunks"].get(source, []):
+        if part["end_ms"] + 5000 <= start or part["start_ms"] - 5000 >= end:
+            continue
+        name = part["words"] if kind == "word_transcript" else part["metrics"]
+        if not name or not (root / name).is_file():
+            continue
+        doc = read_json(root / name, 32 * 1024**2)
+        if kind == "word_transcript":
+            rows = doc["tracks"].get(str(stream), {"rows": []})["rows"]
+        elif kind == "audio_metrics":
+            rows = doc["audio"].get(str(stream), [])
+        else:
+            rows = doc["events"]
+        for row in rows:
+            if "timestamp_ms" in row:
+                if start <= row["timestamp_ms"] < end:
+                    yield row
+            elif row["start_ms"] < end and start < row["end_ms"]:
+                if kind == "word_transcript":
+                    words = []
+                    for word in row["words"]:
+                        if word["start_ms"] >= end or word["end_ms"] <= start:
+                            continue
+                        if previous_word and word["text"].strip().casefold() == previous_word["text"].strip().casefold() and (
+                            word["start_ms"] < previous_word["end_ms"] and previous_word["start_ms"] < word["end_ms"]
+                        ):
+                            continue
+                        words.append(word)
+                        previous_word = word
+                    if row["words"] and not words:
+                        continue
+                    row = {**row, "words": words}
+                yield row

@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cutonaut.local/schemas/evidence-request.schema.json",
+  "title": "Cutonaut Edit Protocol (CEP) · evidence_request",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "const": "evidence_request"
+    },
+    "protocol_version": {
+      "enum": [
+        "1.0",
+        "1.1",
+        "1.2"
+      ]
+    },
+    "project_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "analysis_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "type": {
+                "const": "word_transcript"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "stream_index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "source_id",
+              "start_ms",
+              "end_ms",
+              "stream_index"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "type": {
+                "const": "audio_metrics"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "stream_index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "source_id",
+              "start_ms",
+              "end_ms",
+              "stream_index"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "type": {
+                "const": "event_list"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "source_id",
+              "start_ms",
+              "end_ms"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "type": {
+                "const": "contact_sheet"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "step_ms": {
+                "type": "integer",
+                "minimum": 500,
+                "maximum": 30000
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "source_id",
+              "start_ms",
+              "end_ms",
+              "step_ms"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "type": {
+                "const": "audio_excerpt"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "stream_index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "preset": {
+                "const": "review_audio"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "source_id",
+              "start_ms",
+              "end_ms",
+              "stream_index"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "type": {
+                "const": "video_excerpt"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "preset": {
+                "enum": [
+                  "review_360p",
+                  "review_720p"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "source_id",
+              "start_ms",
+              "end_ms"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 20
+    }
+  },
+  "required": [
+    "kind",
+    "protocol_version",
+    "project_id",
+    "analysis_id",
+    "request_id",
+    "items"
+  ],
+  "additionalProperties": false
+}

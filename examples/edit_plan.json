@@ -1,0 +1,18 @@
+{
+  "kind": "edit_plan",
+  "protocol_version": "1.1",
+  "project_id": "cutonaut_demo",
+  "analysis_id": "DEMO_ANALYSIS_ID",
+  "plan_id": "demo_cut",
+  "title": "Демонстрационный монтаж",
+  "output": {"width": 640, "height": 360, "fps_num": 24},
+  "timeline": [
+    {"clip_id": "second", "source_id": "demo_source", "in_ms": 2200, "out_ms": 3900, "speed": 0.85},
+    {"clip_id": "first", "source_id": "demo_source", "in_ms": 100, "out_ms": 2000, "speed": 1.2,
+     "transition_in": {"type": "crossfade", "duration_ms": 200, "audio_curve": "equal_power"}}
+  ],
+  "overlays": [
+    {"command_id": "intro", "type": "caption", "start_ms": 100, "end_ms": 1550,
+     "text": "Перестановка сцен: Cutonaut", "size_rel": 0.055}
+  ]
+}
