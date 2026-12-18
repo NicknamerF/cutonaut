@@ -47,3 +47,9 @@ The optional `event_card` document has a SOURCE interval, title, references to e
 CEP 1.2 clip timelines support optional `stream_gains` for distinct selected streams, applied before the existing averaged mix. Optional `master_audio.peak_strategy` defaults to `preserve` and accepts `limit` with `two_pass` and the limiter enabled. The selected strategy is verified against decoded AAC.
 
 Клиповый CEP 1.2 поддерживает необязательное `stream_gains` для отдельных выбранных потоков до штатного усреднения. Необязательное `master_audio.peak_strategy` по умолчанию равно `preserve` и допускает `limit` при `two_pass` и включённом лимитере. Выбранный режим проверяется на декодированном AAC.
+
+## Installed operation reference / Справочник установленной сборки
+
+Use `cutonaut catalog`, then `cutonaut catalog picture --protocol 1.2`. Request one operation with `cutonaut catalog picture visual.blur --schema --example --check --json`. The version filters the shipped CEP schema. `--check` reports missing local FFmpeg filters. Insert `example` at the reported `location` in a full plan, bind registered IDs and validate the plan. In a location, `[]` marks an array element and `@tag` selects a branch. CEP syntax, local filter inventory and semantic validation are separate checks. Full runnable plan templates are available under `examples`.
+
+Вызовите `cutonaut catalog`, затем `cutonaut catalog picture --protocol 1.2`. Запросите одну операцию через `cutonaut catalog picture visual.blur --schema --example --check --json`. Версия фильтрует поставляемую схему CEP. `--check` сообщает об отсутствующих локальных фильтрах FFmpeg. Вставьте `example` в полное описание плана по адресу `location`, подставьте зарегистрированные ID и провалидируйте план. В адресе `[]` обозначает элемент массива, `@tag` выбирает ветку. Синтаксис CEP, наличие локальных фильтров и семантическая проверка проверяются отдельно. Полные шаблоны монтажных планов доступны через `examples`.

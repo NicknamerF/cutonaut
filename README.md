@@ -120,6 +120,8 @@ The last command installs the bundled [skill](cutonaut/SKILL.md) for Codex. Afte
 
 ## JSON Editing Protocol
 
+Use `cutonaut catalog`, then `cutonaut catalog picture --protocol 1.2`. Request one operation with `cutonaut catalog picture visual.blur --schema --example --check --json`. The version filters the shipped CEP schema. `--check` reports missing local FFmpeg filters. Insert `example` at the reported `location` in a full plan, bind registered IDs and validate the plan.
+
 Cutonaut Edit Protocol (CEP) defines analysis manifests, capabilities, edit plans, evidence requests and responses, and render reports. The engine compiles CEP 1.0, 1.1, and 1.2 into a common timeline model. Plans refer to registered media IDs and use integer milliseconds at the protocol boundary. The installed engine's capabilities determine which operations are available.
 
 See the [protocol guide](docs/PROTOCOL.md), [edit plan schema](cutonaut/schemas/edit-plan.schema.json), [basic plan](cutonaut/examples/edit_plan.json), and [keyframe plan](cutonaut/examples/keyframes.json).

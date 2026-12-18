@@ -11,6 +11,7 @@ from pathlib import Path
 from . import __version__
 from .analysis_cache import CACHE_GROUPS, cache_inventory
 from .asr_environment import MODEL_REPOS, cached_models, local_model, missing_model_files, model_cache, prepare_model
+from .catalog import GROUPS, catalog
 from .common import CutonautError, atomic_text, digest, notice, publication, read_json, write_json
 from .cli_output import check_result_options, collection_options, compact_result, field_option
 from .contracts import KINDS, VERSIONS, capabilities, schema_for
@@ -21,6 +22,7 @@ from .project import Project
 
 EXAMPLES = {
     "edit-plan": "edit_plan.json",
+    "sequence-mix": "sequence_mix.json",
     "sound-bridge": "sound_bridge.json",
     "keyframes": "keyframes.json",
     "evidence-request": "evidence_request.json",
@@ -76,6 +78,13 @@ def parser(machine_mode=False):
     skill = command("skill", "Print the packaged skill or install it in an explicit skills directory.")
     skill.add_argument("--install", type=Path, metavar="SKILLS_DIR",
                        help="write or update SKILLS_DIR/cutonaut/SKILL.md")
+    reference = command("catalog", "List installed CEP editing topics or inspect one operation.")
+    reference.add_argument("topic", nargs="?", choices=tuple(GROUPS))
+    reference.add_argument("operation", nargs="?")
+    reference.add_argument("--protocol", choices=VERSIONS, default=VERSIONS[-1])
+    reference.add_argument("--schema", action="store_true", help="include the operation JSON Schema fragment")
+    reference.add_argument("--example", action="store_true", help="include a minimal insertion example")
+    reference.add_argument("--check", action="store_true", help="check for required local FFmpeg filters")
     schema = command("schema", "Print a packaged JSON Schema or list available document kinds.")
     schema.add_argument("kind", nargs="?", choices=[kind.replace("_", "-") for kind in KINDS],
                         type=lambda value: value.replace("_", "-"))
@@ -249,6 +258,11 @@ def execute(args):
         target = args.install / "cutonaut" / "SKILL.md"
         atomic_text(target, skill)
         return {"skill_file": str(target.resolve()), "engine_version": __version__}
+    if name == "catalog":
+        if not args.operation and (args.schema or args.example or args.check):
+            raise CutonautError("CLI_ARGUMENTS", "--schema, --example and --check require a topic and operation")
+        return catalog(args.protocol, args.topic, args.operation, include_schema=args.schema,
+                       include_example=args.example, filters=hardware()["filters"] if args.check else None)
     if name == "schema":
         if args.kind is None:
             return {"schemas": [kind.replace("_", "-") for kind in KINDS]}

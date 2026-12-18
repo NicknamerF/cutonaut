@@ -320,3 +320,14 @@ def test_packaged_editing_topics_and_sound_bridge(edit_project, tmp_path):
     assert amplitude(440, 50400, 55200) > .05  # L-cut after picture changes
     assert amplitude(440, 62400, 67200) < 1e-4
     assert file_hash(source) == before
+
+def test_catalog_sequence_mix_example_validates(edit_project, tmp_path):
+    project, _, baseline = edit_project
+    example = cli(project, "examples", "sequence-mix")
+    example.pop("ok", None)
+    example.update(project_id=project.id, analysis_id=baseline["analysis_id"])
+    path = tmp_path / "sequence-mix.json"
+    write_json(path, example)
+    result = cli(project, "validate", path)
+    assert result["frames"] == 20
+    assert result["samples"] == 48000

@@ -180,3 +180,11 @@ Windows, Python 3.11.9, FFmpeg, CPU. Полный `python -m pytest -q`: 50 pass
 `guide topics` перечисляет пять тем. Команда `guide topics TOPIC --language en|ru` выдаёт одну тему. План `sound-bridge` показывает независимые границы картинки и аудио, звуковой акцент и выгрузку субтитров. Тест подставляет синтетический источник, валидирует план, проверяет частоты в декодированном аудио OUTPUT и SHA-256 исходника.
 
 `python -m pytest -q`: 55 passed, 2 skipped, 2 subtests passed (141.25 s). Windows ACL и реальные ASR-проверки зависят от окружения. Pytest предупредил о записи в существующий кеш. Оценка качества монтажа по-прежнему требует просмотра и прослушивания.
+
+## #18. CEP operation catalog / Каталог операций CEP
+
+The installed catalog returns 8 topics and 20, 46 and 66 operation entries for CEP 1.0, 1.1 and 1.2 respectively. Compact serialization of the index and one blur entry with schema and example took 189 and 1,448 UTF-8 bytes, compared with 320,156 for the full compact schema. Sizes are bytes. Selected fragments and examples are checked against the shipped schemas. The synthetic `sequence-mix` plan compiles to 20 frames and 48,000 samples.
+
+Каталог выдаёт 8 тем и 20, 46 и 66 записей об операциях в CEP 1.0, 1.1 и 1.2 соответственно. Компактный индекс занимает 189 байт UTF-8, запись blur со схемой и примером — 1 448 байт, полная компактная схема — 320 156 байт. Фрагменты и примеры сверяются с поставляемыми схемами. Синтетический план `sequence-mix` компилируется в 20 кадров и 48 000 семплов. Проверка фильтров отражает окружение. Фрагменты требуют родительских объектов и привязки ID, семантику полного плана проверяет `validate`.
+
+`python -m pytest -q -rs`: 58 passed, 2 skipped, 2 subtests passed (156.59 s). Оба пропуска требуют локальной синтетической речи и весов ASR. Pytest предупредил о записи в существующий кеш.

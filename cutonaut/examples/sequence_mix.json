@@ -1,0 +1,198 @@
+{
+  "kind": "edit_plan",
+  "protocol_version": "1.2",
+  "project_id": "cutonaut_demo",
+  "analysis_id": "replace_with_analysis_id",
+  "plan_id": "sequence_mix",
+  "output": {
+    "width": 320,
+    "height": 320,
+    "fps_num": 20
+  },
+  "sequences": [
+    {
+      "sequence_id": "scene",
+      "canvas": {
+        "width": 320,
+        "height": 320,
+        "alpha_mode": "opaque",
+        "background": "#223353"
+      },
+      "composition": {
+        "duration_ms": 1000,
+        "video_tracks": [
+          {
+            "track_id": "base",
+            "items": [
+              {
+                "item_id": "background",
+                "type": "solid",
+                "start_ms": 0,
+                "duration_ms": 1000,
+                "color": "#3377AA"
+              }
+            ]
+          }
+        ],
+        "audio_tracks": [
+          {
+            "track_id": "original_audio",
+            "items": [
+              {
+                "item_id": "sound",
+                "type": "tone",
+                "start_ms": 0,
+                "duration_ms": 1000,
+                "frequency_hz": 440,
+                "waveform": "sine",
+                "audio": {
+                  "gain_db": -24
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "composition": {
+    "duration_ms": 1000,
+    "video_tracks": [
+      {
+        "track_id": "nested_picture",
+        "items": [
+          {
+            "item_id": "picture",
+            "type": "sequence_video",
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "sequence_id": "scene",
+            "retime": {
+              "source_start_ms": 0,
+              "segments": [
+                {
+                  "mode": "rate",
+                  "duration_ms": 1000,
+                  "rate": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "track_id": "grade",
+        "items": [
+          {
+            "item_id": "grade",
+            "type": "adjustment",
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "effects": [
+              {
+                "effect_id": "soften_color",
+                "type": "color",
+                "params": {
+                  "saturation": 0.65
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "track_id": "titles",
+        "items": [
+          {
+            "item_id": "caption",
+            "type": "text",
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "text": {
+              "content": "Short scene",
+              "size_rel": 0.08
+            }
+          }
+        ]
+      }
+    ],
+    "audio_tracks": [
+      {
+        "track_id": "nested_audio",
+        "items": [
+          {
+            "item_id": "audio_scene",
+            "type": "sequence_audio",
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "sequence_id": "scene",
+            "retime": {
+              "source_start_ms": 0,
+              "segments": [
+                {
+                  "mode": "rate",
+                  "duration_ms": 1000,
+                  "rate": 1
+                }
+              ]
+            }
+          }
+        ],
+        "bus_id": "scene_audio"
+      }
+    ],
+    "audio_buses": [
+      {
+        "bus_id": "scene_audio",
+        "animations": [
+          {
+            "property": "gain_db",
+            "keyframes": [
+              {
+                "offset_ms": 0,
+                "value": 0
+              },
+              {
+                "offset_ms": 950,
+                "value": -18
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "delivery": {
+    "chapters": [
+      {
+        "start_ms": 0,
+        "title": "Scene"
+      }
+    ],
+    "subtitles": [
+      {
+        "artifact_id": "captions",
+        "format": "srt",
+        "item_ids": [
+          "caption"
+        ]
+      }
+    ],
+    "stills": [
+      {
+        "artifact_id": "poster",
+        "timestamp_ms": 500,
+        "format": "png"
+      }
+    ],
+    "stems": [
+      {
+        "artifact_id": "scene_stem",
+        "format": "wav",
+        "bus_ids": [
+          "scene_audio"
+        ]
+      }
+    ]
+  }
+}

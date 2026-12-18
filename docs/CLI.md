@@ -153,3 +153,9 @@ The detector compares downscaled 96×54 8-bit luma images. Global and local mode
 Run `cutonaut guide topics` for the editing index, then `cutonaut guide topics sound` (or `--language ru`) for one topic. `cutonaut examples sound-bridge` gives a CEP 1.2 J/L-cut plan. Bind the project, analysis, source and stream IDs to a local recording at least three seconds long.
 
 Вызовите `cutonaut guide topics`, чтобы увидеть темы, затем `cutonaut guide topics sound --language ru`, чтобы прочитать один раздел. `cutonaut examples sound-bridge` выводит план CEP 1.2 с J/L-склейками. Подставьте ID проекта и анализа, ID записи длительностью от трёх секунд и номера её потоков.
+
+### CEP operation catalog / Каталог операций CEP
+
+Use `cutonaut catalog`, then `cutonaut catalog picture --protocol 1.2`. Request one operation with `cutonaut catalog picture visual.blur --schema --example --check --json`. The version filters the shipped CEP schema. `--check` reports missing local FFmpeg filters. Insert `example` at the reported `location` in a full plan, bind registered IDs and validate the plan.
+
+Вызовите `cutonaut catalog`, затем `cutonaut catalog picture --protocol 1.2`. Запросите одну операцию через `cutonaut catalog picture visual.blur --schema --example --check --json`. Версия фильтрует поставляемую схему CEP. `--check` сообщает об отсутствующих локальных фильтрах FFmpeg. Вставьте `example` в полное описание плана по адресу `location`, подставьте зарегистрированные ID и провалидируйте план.

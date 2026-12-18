@@ -18,6 +18,7 @@ Cutonaut выполняет технический анализ и монтаж.
    Первый вызов проверяет окружение, второй показывает версии CEP. По мере
    необходимости запросите нужный раздел, например
    `cutonaut capabilities --fields features.composition.video_effects --json`.
+   Вызовите `cutonaut catalog`, затем `cutonaut catalog picture --protocol 1.2`. Запросите одну операцию через `cutonaut catalog picture visual.blur --schema --example --check --json`. Версия фильтрует поставляемую схему CEP. `--check` сообщает об отсутствующих локальных фильтрах FFmpeg. Вставьте `example` в полное описание плана по адресу `location`, подставьте зарегистрированные ID и провалидируйте план.
    Список схем даёт `cutonaut schema`,
    документ целиком — `cutonaut schema edit-plan`. Список примеров даёт
    `cutonaut examples`, шаблон — `cutonaut examples edit-plan`.

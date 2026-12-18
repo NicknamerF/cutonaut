@@ -217,3 +217,9 @@ JSON является языком задания операций, а не ал
 ### Поканальный баланс и запас по пикам в CEP 1.2
 
 Клиповый `timeline[].stream_gains` принимает до восьми уникальных пар `{stream_index, gain_db}` для выбранных потоков. Поправка применяется до штатного усреднения потоков и обработки клипа. В композиции независимые аудиоэлементы по-прежнему используют `audio.gain_db`. Опциональное `master_audio.peak_strategy=limit` требует двухпроходной нормализации и лимитера. Оно позволяет ограничивать пики после усиления, рассчитанного для цели LUFS и ограниченного `max_master_gain_db`. Значение по умолчанию `preserve` ограничивает усиление доступным запасом до true peak. Для обоих режимов контролируется декодированный AAC.
+
+### Справочник фактически установленных операций / Installed operation reference
+
+Вызовите `cutonaut catalog`, затем `cutonaut catalog picture --protocol 1.2`. Запросите одну операцию через `cutonaut catalog picture visual.blur --schema --example --check --json`. Версия фильтрует поставляемую схему CEP. `--check` сообщает об отсутствующих локальных фильтрах FFmpeg. Вставьте `example` в полное описание плана по адресу `location`, подставьте зарегистрированные ID и провалидируйте план.
+
+Use `cutonaut catalog`, then `cutonaut catalog picture --protocol 1.2`. Request one operation with `cutonaut catalog picture visual.blur --schema --example --check --json`. The version filters the shipped CEP schema. `--check` reports missing local FFmpeg filters. Insert `example` at the reported `location` in a full plan, bind registered IDs and validate the plan.

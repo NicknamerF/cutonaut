@@ -469,6 +469,8 @@ def capabilities(machine, project=None):
         "supported_protocol_versions": list(VERSIONS),
         **({"project_id": project.id} if project else {}),
         "features": {
+            "cep_catalog": {"command": "catalog", "default_protocol": VERSIONS[-1],
+                            "schema_fragments": True, "local_filter_check": "--check"},
             "editing_guide": {"command": "guide topics", "languages": ["en", "ru"],
                               "example": "sound-bridge"},
             "video_effects": list(BASIC_VIDEO),
