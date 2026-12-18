@@ -1,6 +1,5 @@
 import importlib.metadata
 import re
-import tempfile
 import time
 from pathlib import Path
 
@@ -11,6 +10,7 @@ from .asr_worker import CudaWorker, infer_model, load_model
 from .common import CutonautError, digest, notice, read_json, timestamp, write_json
 from .media import ffmpeg, media_input, seconds
 from .asr_environment import missing_model_files
+from .performance import backend as record_backend, measured, sample_asr_vram
 from .project import stream_of
 
 
@@ -19,7 +19,9 @@ AUDIO_RATE = 16000
 FRAME_EVENT = re.compile(r"pts_time:([0-9.e+-]+)")
 
 
+@measured("analysis_audio_decode")
 def decode_audio(entry, stream, start, end, path):
+    record_backend("analysis_audio_decode", "ffmpeg_cpu")
     duration = end - start
     ffmpeg([*media_input(entry["path"], start), "-map", f"0:{stream}", "-vn",
             "-af", f"aresample={AUDIO_RATE}:async=1:first_pts=0,apad",
@@ -27,6 +29,7 @@ def decode_audio(entry, stream, start, end, path):
     return np.fromfile(path, dtype="<f4")
 
 
+@measured("analysis_audio_metrics")
 def audio_windows(signal, start, end, window_ms=250):
     step = AUDIO_RATE * window_ms // 1000
     rows = []
@@ -43,6 +46,7 @@ def audio_windows(signal, start, end, window_ms=250):
     return rows
 
 
+@measured("analysis_scenes")
 def scenes(entry, stream, start, end):
     _, _, stderr = ffmpeg([*media_input(entry["path"], start), "-map", f"0:{stream}", "-an",
                           "-t", seconds(end - start), "-vf",
@@ -74,6 +78,7 @@ class Transcriber:
             self.prepare()
         self.elapsed_s = round(time.monotonic() - began, 3)
 
+    @measured("asr_model_and_probe")
     def prepare(self):
         self.compute_type = "int8_float16" if self.device == "cuda" else "int8"
         try:
@@ -95,11 +100,17 @@ class Transcriber:
             self.worker.close()
             self.worker = None
 
+    @measured("asr_inference")
     def transcribe(self, samples, probe=False):
         try:
             if self.worker:
-                return self.worker.transcribe(samples, probe)
-            return infer_model(self.model, samples, self.language or ("en" if probe else None), self.prompt, probe)
+                result = self.worker.transcribe(samples, probe)
+                if not probe:
+                    sample_asr_vram(self.worker.process.pid)
+            else:
+                result = infer_model(self.model, samples, self.language or ("en" if probe else None), self.prompt, probe)
+            record_backend("asr", f"{self.device}:{self.compute_type}")
+            return result
         except (RuntimeError, ValueError, OSError) as error:
             if probe:
                 raise
@@ -173,6 +184,7 @@ def silence_events(rows, end, stream, threshold=-50, minimum=500, window_ms=250)
             silence = None
 
 
+@measured("analysis")
 def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
             device="auto", language=None, prompt=None, allow_cpu_fallback=False, refresh=(), visual_review=False):
     if not skip_asr and not model:
@@ -206,14 +218,14 @@ def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
         transcriber = Transcriber(model, device, language, prompt, allow_cpu_fallback)
         backend = transcriber.device
 
-    def recognize(entry, stream, start, end, tmp):
+    def recognize(entry, stream, start, end):
         nonlocal transcriber
         if transcriber is None:
             transcriber = Transcriber(model, backend, language, prompt)
             notice(f"ASR backend ready: {transcriber.device} ({transcriber.compute_type}).")
         first = max(0, start - 5000)
         last = min(entry["metadata"]["duration_ms"], end + 5000)
-        signal = decode_audio(entry, stream, first, last, tmp)
+        signal = cache.pcm(entry, stream, first, last, decode_audio)
         segments, detected = transcriber.transcribe(signal)
         rows = transcript_rows(segments, first, start, end, {**entry, "id": "cached"}, stream)
         return {"language": detected, "device": transcriber.device, "compute_type": transcriber.compute_type,
@@ -236,26 +248,24 @@ def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
                 part = {"start_ms": start, "end_ms": end, "audio": {}, "transcripts": {}, "visual": None}
                 chunks[source].append(part)
                 before = sum(row["misses"] for row in cache.stats.values())
-                with tempfile.TemporaryDirectory(prefix="analysis-", dir=project.root / "cache") as work:
-                    tmp = Path(work) / "audio.f32"
-                    if video:
-                        index = video["stream_index"]
-                        part["visual"], _ = cache.json("visual", ["scenes-4fps-035-v1", *scope, index],
-                                                       lambda: scenes(entry, index, start, end))
-                        if visual_review:
-                            from .visual_review import visual_samples
+                if video:
+                    index = video["stream_index"]
+                    part["visual"], _ = cache.json("visual", ["scenes-4fps-035-v1", *scope, index],
+                                                   lambda: scenes(entry, index, start, end))
+                    if visual_review:
+                        from .visual_review import visual_samples
 
-                            part["visual_samples"], _ = visual_samples(cache, entry, index, start, end)
-                    for stream in entry["audio_streams"]:
-                        part["audio"][str(stream)], _ = cache.json(
-                            "audio", ["mono-16k-250ms-v1", *scope, stream],
-                            lambda: audio_windows(decode_audio(entry, stream, start, end, tmp), start, end))
-                        if model:
-                            key = ["whisper-overlap-5s-v1", *scope, duration, stream, asr_version, model_stamp,
-                                   backend, language, prompt]
-                            part["transcripts"][str(stream)], result = cache.json(
-                                "asr", key, lambda: recognize(entry, stream, start, end, tmp))
-                            asr_used[result["device"]] = result["compute_type"]
+                        part["visual_samples"], _ = visual_samples(cache, entry, index, start, end)
+                for stream in entry["audio_streams"]:
+                    part["audio"][str(stream)], _ = cache.json(
+                        "audio", ["mono-16k-250ms-v1", *scope, stream],
+                        lambda: audio_windows(cache.pcm(entry, stream, start, end, decode_audio), start, end))
+                    if model:
+                        key = ["whisper-overlap-5s-v1", *scope, duration, stream, asr_version, model_stamp,
+                               backend, language, prompt]
+                        part["transcripts"][str(stream)], result = cache.json(
+                            "asr", key, lambda: recognize(entry, stream, start, end))
+                        asr_used[result["device"]] = result["compute_type"]
                 if before == sum(row["misses"] for row in cache.stats.values()):
                     cached_count += 1
                     continue

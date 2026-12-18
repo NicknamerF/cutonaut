@@ -58,6 +58,7 @@ def parser(machine_mode=False):
     root.add_argument("--version", action=VersionAction, nargs=0, help="show the engine version")
     root.add_argument("--project", "-p", type=Path, help="project root; defaults to the closest parent project")
     root.add_argument("--json", action="store_true", help="machine-readable result or error on stdout")
+    root.add_argument("--profile", action="store_true", help="include pipeline timings, backend and memory")
     root.add_argument("--full", action="store_true", help="return the original detailed result")
     commands = root.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
@@ -474,7 +475,7 @@ def main(argv=None):
         if token == "--":
             local.extend(args[index:])
             break
-        if token in {"--json", "--full"} or token.startswith("--project="):
+        if token in {"--json", "--full", "--profile"} or token.startswith("--project="):
             globals_.append(token)
         elif token in {"--project", "-p"} and index + 1 < len(args):
             globals_.extend(args[index:index + 2])
@@ -485,9 +486,21 @@ def main(argv=None):
     try:
         parsed = app.parse_args([*globals_, *local])
         check_result_options(parsed)
-        result = execute(parsed)
+        profile = None
+        if parsed.profile:
+            from .performance import PipelineProfile
+
+            if parsed.command not in {"analyze", "evidence", "review-cuts", "preview", "preview-batch",
+                                      "render", "audio-preflight", "doctor"}:
+                raise CutonautError("CLI_ARGUMENTS", "--profile requires an analysis, review or render command")
+            with PipelineProfile() as profile:
+                result = execute(parsed)
+        else:
+            result = execute(parsed)
         if not parsed.full:
             result = compact_result(parsed, result)
+        if profile is not None:
+            result["performance"] = profile.report()
         if parsed.command == "guide" and not machine_mode:
             print(result["guide"], end="")
         elif parsed.command == "skill" and "skill" in result and not machine_mode:

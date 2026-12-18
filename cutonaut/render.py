@@ -10,6 +10,7 @@ from . import __version__
 from .audio import measure_master, mix_audio, pcm_input
 from .common import CutonautError, atomic_text, file_hash, notice, publication, timestamp, write_json
 from .media import ffmpeg, hardware, media_input, probe, seconds
+from .performance import measured
 from .timeline import require
 from .video import render_video, review_profile
 
@@ -87,6 +88,7 @@ def delivery(tl, staged, stage_file, work):
     return artifacts
 
 
+@measured("render")
 def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=None, encoder="auto", overwrite=False,
            allow_cpu_fallback=True):
     started = time.monotonic()

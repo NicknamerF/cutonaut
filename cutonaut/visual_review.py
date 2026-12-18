@@ -9,12 +9,14 @@ import numpy as np
 from .common import CutonautError
 from .local_evidence import presentation_times
 from .media import ffmpeg, media_input, seconds
+from .performance import measured
 
 WIDTH, HEIGHT = 96, 54
 MAX_DECODED_FRAMES = 2400
 CHANGE_THRESHOLD = .10
 
 
+@measured("visual_sampling")
 def decode_samples(entry, stream, start, end, exact, folder):
     filters = [f"trim=start={seconds(start)}:end={seconds(end)}"]
     if not exact:

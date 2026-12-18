@@ -2,6 +2,7 @@
 from fractions import Fraction
 from pathlib import Path
 import re
+import shutil
 import tempfile
 
 from PIL import Image, ImageDraw
@@ -11,6 +12,7 @@ from .analysis import (Transcriber, audio_windows, decode_audio, model_key,
 from .asr_environment import missing_model_files
 from .common import CutonautError, write_json
 from .media import ffmpeg, media_input, seconds
+from .performance import backend, measured
 from .project import stream_of
 
 MAX_LOCAL_MS = 60000
@@ -33,27 +35,83 @@ def presentation_times(log):
             yield int(match[1]) * time_base * 1000
 
 
-def frame_at(cache, entry, stream, start, end, target, width=640, height=360):
+def frame_key(entry, stream, start, end, width, height):
+    return ["source-frame-v2", entry["fingerprint"], stream, start, end, width, height]
+
+
+def frame_at(cache, entry, stream, start, end, target, width=640, height=360, prepared=None):
     """Select the first decoded presentation timestamp at or after start."""
     def extract(path):
-        _, _, stderr = ffmpeg(
-            ["-copyts", "-start_at_zero", *media_input(entry["path"], start), "-map", f"0:{stream}",
-             "-an", "-vf", f"showinfo,scale={width}:{height}:force_original_aspect_ratio=decrease,setsar=1",
-             "-frames:v", "1", "-threads", "1", "-update", "1", path], level="info")
-        stamp = next(presentation_times(stderr), None)
+        if prepared:
+            stamp, image_path = prepared
+            shutil.copyfile(image_path, path)
+        else:
+            _, _, stderr = ffmpeg(
+                ["-copyts", "-start_at_zero", *media_input(entry["path"], start), "-map", f"0:{stream}",
+                 "-an", "-vf", f"showinfo,scale={width}:{height}:force_original_aspect_ratio=decrease,setsar=1",
+                 "-frames:v", "1", "-threads", "1", "-update", "1", path], level="info")
+            backend("source_video_decode", "ffmpeg_cpu")
+            stamp = next(presentation_times(stderr), None)
         if not path.is_file() or stamp is None or not start <= stamp < end:
             raise CutonautError("EVIDENCE_EMPTY", "No decoded frame in the requested interval")
         with Image.open(path) as image:
             image.load()
         image.save(path, quality=88, comment=str(stamp).encode("ascii"))
 
-    cache.image(["source-frame-v2", entry["fingerprint"], stream, start, end, width, height], target, extract)
+    cache.image(frame_key(entry, stream, start, end, width, height), target, extract)
     with Image.open(target) as image:
         stamp = Fraction(image.info["comment"].decode("ascii"))
     return {"requested_source_ms": start, "decoded_source_ms": round(stamp),
             "decoded_source_time_ms": str(stamp)}
 
 
+@measured("frame_batch")
+def dense_frames(entry, stream, stamps, end, work):
+    """Reuse a single seek for densely spaced cache misses; retain exact decoded PTS."""
+    prepared = {}
+    groups = []
+    for stamp in sorted(set(stamps)):
+        if (not groups or len(groups[-1]) >= 16 or stamp - groups[-1][-1] > 2000
+                or stamp - groups[-1][0] > 16000):
+            groups.append([])
+        groups[-1].append(stamp)
+    for index, group in enumerate(groups):
+        if len(group) < 4:
+            continue
+        first, last = group[0], min(end, group[-1] + 1000)
+        prefix = f"group-{index}-"
+        args = media_input(entry["path"], first)
+        crossing = "+".join(
+            f"gte(t+1e-10,{seconds(stamp)})*if(isnan(prev_selected_t),1,lt(prev_selected_t+1e-10,{seconds(stamp)}))"
+            for stamp in group)
+        labels = "".join(f"[thumb{i}]" for i in range(len(group)))
+        filters = [f"[0:{stream}]trim=start={seconds(first)}:end={seconds(last)},select='{crossing}',"
+                   f"showinfo,scale=200:130:force_original_aspect_ratio=decrease,setsar=1,split={len(group)}{labels}"]
+        outputs = []
+        paths = []
+        for number, stamp in enumerate(group):
+            filters.append(f"[thumb{number}]select='gte(t+1e-10,{seconds(stamp)})'[still{number}]")
+            file = work / f"{prefix}{number:03d}.jpg"
+            paths.append(file)
+            # Independent still encoders keep the per-frame JPEG rate control used by frame_at.
+            outputs.extend(["-map", f"[still{number}]", "-an", "-frames:v", "1",
+                            "-threads", "1", "-update", "1", file])
+        try:
+            _, _, log = ffmpeg(
+                ["-copyts", "-start_at_zero", *args[:-2], "-t", seconds(last-first), *args[-2:],
+                 "-filter_complex", ";".join(filters), *outputs], level="info")
+        except CutonautError:
+            continue
+        backend("source_video_decode", "ffmpeg_cpu")
+        positions = sorted(set(presentation_times(log)))
+        for stamp, file in zip(group, paths):
+            pts = next((pts for pts in positions if stamp <= pts < last), None)
+            if pts is not None and file.is_file():
+                prepared[stamp] = pts, file
+    return prepared
+
+
+@measured("evidence_frames")
 def frame_artifacts(cache, entry, item, root, filename, samples=None):
     start, end = item["start_ms"], item["end_ms"]
     video = stream_of(entry, "video", item.get("video_stream_index"))["stream_index"]
@@ -69,12 +127,18 @@ def frame_artifacts(cache, entry, item, root, filename, samples=None):
     draw = ImageDraw.Draw(sheet)
     cells = []
     with tempfile.TemporaryDirectory(prefix="sheet-", dir=root.parent) as work:
-        thumb = Path(work) / "cell.jpg"
+        work = Path(work)
+        thumb = work / "cell.jpg"
+        requested = [sample["requested_source_ms"] if samples is not None else sample for sample in stamps]
+        missing = [stamp for stamp in requested if
+                   not cache.image_available(frame_key(entry, video, stamp, end, 200, 130))]
+        prepared = dense_frames(entry, video, missing, end, work)
         for cell, sample in enumerate(stamps):
             selection = sample if samples is not None else {"requested_source_ms": sample}
             stamp = selection["requested_source_ms"]
             try:
-                row = frame_at(cache, entry, video, stamp, end, thumb, width=200, height=130)
+                row = frame_at(cache, entry, video, stamp, end, thumb, width=200, height=130,
+                               prepared=prepared.get(stamp))
             except CutonautError as error:
                 if error.code != "EVIDENCE_EMPTY":
                     raise
@@ -98,8 +162,7 @@ def frame_artifacts(cache, entry, item, root, filename, samples=None):
 
 def local_audio_metrics(cache, entry, stream, start, end, window_ms=250):
     def measure():
-        with tempfile.TemporaryDirectory(prefix="local-audio-", dir=cache.project.root / "cache") as work:
-            pcm = decode_audio(entry, stream, start, end, Path(work) / "audio.f32")
+        pcm = cache.pcm(entry, stream, start, end, decode_audio)
         return audio_windows(pcm, start, end, window_ms)
 
     key = ["audio-windows-v1", entry["fingerprint"], stream, start, end]
@@ -142,8 +205,7 @@ class LocalASR:
         def recognize():
             if self.backend is None:
                 self.backend = Transcriber(self.model, device, self.language, self.prompt)
-            with tempfile.TemporaryDirectory(prefix="local-asr-", dir=self.cache.project.root / "cache") as work:
-                pcm = decode_audio(entry, stream, start, end, Path(work) / "audio.f32")
+            pcm = self.cache.pcm(entry, stream, start, end, decode_audio)
             segments, detected = self.backend.transcribe(pcm)
             records = transcript_rows(segments, start, start, end, {**entry, "id": "cached"}, stream,
                                       clamp_to_range=True)

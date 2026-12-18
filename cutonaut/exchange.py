@@ -15,6 +15,7 @@ from .local_evidence import (EXACT_AUDIO_WINDOW_MS, EXACT_PAUSE_MS, MAX_EXACT_BA
                              local_audio_metrics, visual_changes)
 from .overview import overview
 from .media import ffmpeg, hardware, media_input, seconds
+from .performance import measured
 from .project import stream_of
 from .timeline import require
 from .transcript_review import compare, review_flags, reviewed
@@ -100,6 +101,7 @@ def export_package(project, analysis_id, version, *, allow_media=False):
             "total_bytes": sum(file.stat().st_size for file in root.rglob("*") if file.is_file())}
 
 
+@measured("source_evidence_item")
 def evidence_item(project, state, item, root, allow_media, cache, asr, exact, require_explicit_model):
     key, source = identifier(item["id"]), item["source_id"]
     start, end = item["start_ms"], item["end_ms"]
@@ -261,6 +263,7 @@ def evidence_item(project, state, item, root, allow_media, cache, asr, exact, re
                                                        else audio_index}}
 
 
+@measured("evidence")
 def evidence(project, request, allow_media=False, *, refresh=(), model=None, device="auto",
              language=None, allow_cpu_fallback=False, prompt=None, require_explicit_model=False, timeline=None):
     cache = Checkpoints(project, refresh)

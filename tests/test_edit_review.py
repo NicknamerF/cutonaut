@@ -184,7 +184,12 @@ def test_audio_preflight_measures_individual_streams_and_limiter(edit_project, t
     assert abs(after["final_lufs"] + 18) < .6
     assert after["final_true_peak_dbtp"] <= -1.8
     assert after["final_lufs"] > before["final_lufs"] + 2
-    output = cli(project, "render", file, "--encoder", "cpu")
+    output = cli(project, "render", file, "--encoder", "cpu", "--profile")
+    performance = output["performance"]
+    assert performance["backends"]["video_output_codec"] == ["libx264"]
+    assert performance["backends"]["audio_mix"] == ["numpy_cpu"]
+    for stage in ("video_render", "audio_mix", "audio_mastering", "loudness_measurement"):
+        assert performance["stages"][stage]["wall_s"] > 0
     assert output["report"]["audio_metrics"] == after
     pcm = tmp_path / "gain-check.f32"
     ffmpeg(["-i", Path(limited["report_file"]).parent / "master.m4a", "-f", "f32le", pcm])
@@ -224,3 +229,49 @@ def test_partial_ducking_matches_full_mix_on_sample_grid(edit_project):
         assert np.std(music[45000:48000]) < .3 * np.std(music[4800:7800])
         assert np.std(expected[17000:22000] - music[17000:22000]) > .005  # J-cut before video
         assert np.std(expected[99000:104000] - music[99000:104000]) > .005  # L-cut after video
+
+
+def test_dense_evidence_matches_independent_vfr_seeks_and_shares_pcm(tmp_path):
+    from cutonaut.analysis_cache import Checkpoints
+    from cutonaut.local_evidence import frame_at, frame_key
+
+    source = tmp_path / "variable.mkv"
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30000/1001:d=4",
+            "-f", "lavfi", "-i", "sine=f=430:r=48000:d=4",
+            "-vf", r"select=not(eq(mod(n\,7)\,3))", "-fps_mode", "passthrough",
+            "-c:v", "libx264", "-c:a", "pcm_s16le", source])
+    project = Project.init(tmp_path / "dense-project")
+    project.register(source, media_id="test")
+    entry = project.resource("test", ("source",))
+    start, end, step = 71, 370, 20
+    interval = {"source_id": "test", "start_ms": start, "end_ms": end}
+    doc = {"kind": "evidence_request", "protocol_version": "1.2", "project_id": project.id,
+           "request_id": "cold", "detail": "exact",
+           "items": [{**interval, "type": "contact_sheet", "id": "sheet", "step_ms": step},
+                     {**interval, "type": "audio_events", "id": "events", "stream_index": 1},
+                     {**interval, "type": "audio_metrics", "id": "levels", "stream_index": 1}]}
+    file = tmp_path / "dense.json"
+    write_json(file, doc)
+    cold = cli(project, "evidence", file, "--allow-media", "--profile")
+    perf = cold["performance"]
+    assert all(item["status"] == "ready" for item in cold["items"]), cold["items"]
+    assert perf["stages"]["analysis_audio_decode"]["calls"] == 1
+    assert perf["stages"]["ffmpeg"]["calls"] == 3  # frame group, mono PCM and native loudness
+    assert perf["backends"]["source_video_decode"] == ["ffmpeg_cpu"]
+    assert perf["memory"]["python_peak_rss_bytes"] > 0
+    bundle = Path(cold["package"])
+    index = json.loads((bundle / "sheet-index.json").read_text(encoding="utf-8"))
+    cache = Checkpoints(project, ("frames",))
+    manual = tmp_path / "manual.jpg"
+    for sample in index:
+        stamp = sample["requested_source_ms"]
+        expected = cache.image_path(frame_key(entry, 0, stamp, end, 200, 130)).read_bytes()
+        row = frame_at(cache, entry, 0, stamp, end, manual, width=200, height=130)
+        assert row["decoded_source_time_ms"] == sample["decoded_source_time_ms"]
+        assert manual.read_bytes() == expected
+    assert len({row["decoded_source_ms"] for row in index}) < len(index)  # some targets share a VFR frame
+
+    write_json(file, {**doc, "request_id": "warm"})
+    warm = cli(project, "evidence", file, "--allow-media", "--profile")
+    assert "ffmpeg" not in warm["performance"]["stages"]
+    assert file_hash(Path(warm["package"]) / "sheet.jpg") == file_hash(bundle / "sheet.jpg")

@@ -9,6 +9,7 @@ from .common import CutonautError, digest
 from .contracts import ENVELOPES
 from .curves import values
 from .media import ffmpeg, media_input, seconds
+from .performance import backend, measured
 
 
 def amplitude(db):
@@ -216,7 +217,9 @@ def envelope(item, time):
     return gain
 
 
+@measured("audio_mix")
 def mix_audio(tl, project, work, start_sample, end_sample, stems=()):
+    backend("audio_mix", "numpy_cpu")
     channels = tl.output["audio_channels"]
     tracks = []
     hits = 0
@@ -291,6 +294,7 @@ def mix_audio(tl, project, work, start_sample, end_sample, stems=()):
     return pcm, {"audio_hits": hits, "audio_built": built}
 
 
+@measured("loudness_measurement")
 def loudness(args, preparation=None):
     prefilter = preparation + "," if preparation else ""
     _, _, log = ffmpeg([*args, "-vn", "-af",
@@ -314,11 +318,13 @@ def master_filter(gain, limit, sample_rate, limiter):
     return chain
 
 
+@measured("audio_mastering")
 def measure_master(tl, pcm, output, encode):
     """Use the same gain, limiter and decoded AAC QC for delivery and audio preflight."""
     from .timeline import require
     from .media import hardware
 
+    backend("audio_mastering", "ffmpeg_cpu")
     filters = hardware()["filters"]
     require("loudnorm" in filters, "FILTER_UNAVAILABLE", "FFmpeg needs loudnorm for true-peak QC")
     config = tl.plan.get("master_audio", {})

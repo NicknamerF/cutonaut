@@ -11,6 +11,7 @@ from .common import write_json
 from .event_cards import get_card, list_cards
 from .media import ffmpeg
 from .output_mapping import cut_frames, source_map
+from .performance import measured
 from .timeline import require
 from .video import render_video, review_profile
 
@@ -149,6 +150,7 @@ class OutputEvidence:
         self.cuts = cut_frames(self.tl, self.full)
         self.state = project.analysis(self.tl.plan["analysis_id"])
 
+    @measured("output_evidence_item")
     def item(self, query, stage, allow_media):
         tl, project = self.tl, self.project
         name = query["id"]

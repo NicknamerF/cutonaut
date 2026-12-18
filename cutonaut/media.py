@@ -10,6 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from .common import CutonautError
+from .performance import measured
 
 
 LOCAL_PROTOCOLS = "file,pipe"
@@ -48,6 +49,7 @@ def run(program, args, *, cwd=None, timeout=None, check=True):
         return process.returncode, out, err
 
 
+@measured("ffmpeg")
 def ffmpeg(args, *, cwd=None, level="error", check=True, timeout=None):
     return run("ffmpeg", ["-hide_banner", "-nostdin", "-loglevel", level, "-y",
                           "-filter_complex_threads", "2", "-filter_threads", "2", *args],
@@ -60,6 +62,7 @@ def media_input(path, seek_ms=0):
             "-threads", "2", *seek, "-i", path]
 
 
+@measured("ffprobe")
 def probe(path):
     _, raw, _ = run("ffprobe", ["-v", "error", "-protocol_whitelist", LOCAL_PROTOCOLS,
                                "-format_whitelist", LOCAL_MEDIA_FORMATS,

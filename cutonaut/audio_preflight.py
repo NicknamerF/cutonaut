@@ -15,9 +15,11 @@ from .audio import loudness, measure_master, mix_audio, pcm_input
 from .common import publication, write_json
 from .media import ffmpeg, hardware, media_input, seconds
 from .output_mapping import source_map
+from .performance import measured
 from .timeline import require
 
 
+@measured("source_level_measurement")
 def source_levels(project, mapped, voice_target):
     cache = Checkpoints(project)
     rows = []
@@ -60,6 +62,7 @@ def level_changes(tl, pcm, sample_lo):
     return changes
 
 
+@measured("audio_preflight")
 def audio_preflight(project, timeline, *, start_ms=0, end_ms=None, buses=(), voice_target=None, allow_media=False):
     started = time.monotonic()
     tl = replace(timeline, warnings=list(timeline.warnings))

@@ -9,11 +9,13 @@ from uuid import uuid4
 from .audio import mix_audio, pcm_input
 from .common import digest, publication, write_json
 from .media import ffmpeg
+from .performance import measured
 from .render import render
 from .timeline import compile_plan, require
 from .video import review_profile
 
 
+@measured("preview_batch")
 def preview_batch(project, plans, *, start_ms=0, end_ms=None, audio_only=False, encoder="cpu"):
     require(2 <= len(plans) <= 8, "PREVIEW_BATCH", "Supply 2..8 edit plans")
     require(encoder in {"cpu", "nvenc"}, "PREVIEW_BATCH", "Select one fixed encoder for the batch")

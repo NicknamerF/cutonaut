@@ -12,6 +12,7 @@ from .contracts import POST_FX
 from .curves import expression, keyframes, value_at
 from .typography import counter_text, rasterize
 from .media import ffmpeg, hardware, media_input, probe, seconds
+from .performance import backend, measured
 from .project import stream_of
 from .timeline import require
 
@@ -688,6 +689,7 @@ def visual_fingerprints(item):
                 yield from visual_fingerprints(child)
 
 
+@measured("video_render")
 def render_video(tl, project, work, start, end, requested, allow_cpu_fallback=True):
     machine = hardware()
     can_fallback = requested == "auto" and allow_cpu_fallback
@@ -742,6 +744,7 @@ def render_video(tl, project, work, start, end, requested, allow_cpu_fallback=Tr
                 tl.warn("NVENC_FALLBACK", "NVENC failed during encoding; retried whole video with libx264")
                 notice("NVENC failed during rendering. Retrying with libx264 on CPU.")
                 return render_video(tl, project, work, start, end, "cpu")
+            backend("video_compositing", "ffmpeg_cpu")
             produced = probe(temporary)["streams"][0].get("nb_frames")
             require(produced is not None and int(produced) == hi - lo, "VIDEO_SEGMENT_QC",
                     f"Frames [{lo},{hi}): produced {produced}, expected {hi-lo}. "
@@ -751,4 +754,5 @@ def render_video(tl, project, work, start, end, requested, allow_cpu_fallback=Tr
         rows += [f"file ../../cache/video/{key}.mp4", f"duration {seconds(tl.frame_time(hi-lo))}"]
         notice(f"Video {number}/{len(chunks)}: {hi-start}/{end-start} frames")
     concat.write_text("\n".join(rows) + "\n", encoding="ascii")
+    backend("video_output_codec", codec)
     return concat, codec, {"video_hits": hits, "video_built": len(chunks) - hits}

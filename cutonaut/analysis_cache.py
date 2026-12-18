@@ -1,5 +1,5 @@
 """Project-local checkpoints and maintenance for derived analytics."""
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from functools import lru_cache
 import re
 import stat
@@ -26,6 +26,25 @@ class Checkpoints:
         self.root = project.root / "cache" / "analysis"
         self.refresh = set(refresh)
         self.stats = defaultdict(lambda: {"hits": 0, "misses": 0})
+        self._pcm = OrderedDict()
+        self._pcm_bytes = 0
+
+    def pcm(self, entry, stream, start, end, decode):
+        """Share bit-identical mono decodes in this operation within a fixed RAM budget."""
+        key = (entry["fingerprint"], stream, start, end)
+        if key in self._pcm:
+            self._pcm.move_to_end(key)
+            return self._pcm[key]
+        with tempfile.TemporaryDirectory(prefix="analysis-pcm-", dir=self.project.root / "cache") as work:
+            signal = decode(entry, stream, start, end, Path(work) / "audio.f32")
+        budget = 24 * 1024**2
+        if signal.nbytes <= budget:
+            while self._pcm_bytes + signal.nbytes > budget:
+                _, evicted = self._pcm.popitem(last=False)
+                self._pcm_bytes -= evicted.nbytes
+            self._pcm[key] = signal
+            self._pcm_bytes += signal.nbytes
+        return signal
 
     def json(self, group, parameters, calculate):
         folder = self.root / group / digest([1, decoder_version(), parameters])
@@ -50,9 +69,15 @@ class Checkpoints:
         write_json(pointer, {"result": version})
         return path.relative_to(self.root).as_posix(), data
 
+    def image_path(self, parameters):
+        return self.root / "frames" / (digest([1, decoder_version(), parameters]) + ".jpg")
+
+    def image_available(self, parameters):
+        return "frames" not in self.refresh and self.image_path(parameters).is_file()
+
     def image(self, parameters, target, calculate):
-        folder = self.root / "frames"
-        path = folder / (digest([1, decoder_version(), parameters]) + ".jpg")
+        path = self.image_path(parameters)
+        folder = path.parent
         if "frames" not in self.refresh and path.is_file():
             self.stats["frames"]["hits"] += 1
         else:

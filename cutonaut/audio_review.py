@@ -1,7 +1,5 @@
 """Measured audio cues for locating passages to audition."""
 
-from pathlib import Path
-import tempfile
 
 import numpy as np
 
@@ -67,8 +65,7 @@ def spectral_events(signal, start, stream):
 
 def audio_events(cache, entry, stream, start, end, window_ms, pause_ms):
     def measure():
-        with tempfile.TemporaryDirectory(prefix="audio-events-", dir=cache.project.root / "cache") as work:
-            pcm = decode_audio(entry, stream, start, end, Path(work) / "audio.f32")
+        pcm = cache.pcm(entry, stream, start, end, decode_audio)
         return [*level_events(audio_windows(pcm, start, end, window_ms), end, stream, window_ms, pause_ms),
                 *spectral_events(pcm, start, stream)]
 
