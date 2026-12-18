@@ -38,3 +38,5 @@ Run `audio-preflight PLAN --json` before expensive video rendering. Use `--bus I
 For a slow local pipeline, rerun equivalent commands with `--profile --json`; record cold versus warm cache, stage durations and the actual backend. Compare the same sources, ranges and settings. Python peak RSS describes the coordinator, and available CUDA ASR memory is a worker snapshot. NVENC identifies the encoding backend. Composition and mixing can still run on CPU.
 
 For local narration use `tts voices --json`, `tts doctor --test --json` and `tts synth --voice ID --language LANG --text-file FILE --json`. Use the returned registered audio asset in CEP. Run `tts prepare ID --allow-download` only when model downloading is authorized.
+
+Use `benchmark run NEW_DIR --trials 3 --json` for repeatable technical measurements. Match fixture, settings and hardware when using `benchmark compare`. Keep field projects and their analytical artifacts private. Use `docs/BENCHMARKS.md` for the separate human review rubric.

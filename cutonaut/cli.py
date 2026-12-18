@@ -117,6 +117,24 @@ def parser(machine_mode=False):
     text.add_argument("--text-file", type=Path, help="UTF-8 narration file")
     for key in PARAMETERS:
         tts_synth.add_argument("--" + key.replace("_", "-"), type=float)
+    bench = command("benchmark", "Measure a reproducible local agent workflow and compare reports.")
+    bench_actions = bench.add_subparsers(dest="action", required=True)
+    bench_run = bench_actions.add_parser("run", help="run in a new directory with independent per-trial projects")
+    bench_run.add_argument("directory", type=Path)
+    bench_run.add_argument("--trials", type=int, default=1)
+    bench_run.add_argument("--encoder", choices=("cpu", "nvenc"), default="cpu")
+    bench_run.add_argument("--engine-python", type=Path, help="Python in an alternate installed Cutonaut environment")
+    bench_run.add_argument("--label", help="optional revision label to record in the report")
+    bench_run.add_argument("--source", type=Path, help="use a private local field video with audio")
+    bench_run.add_argument("--field-start-ms", type=millis, default=0)
+    bench_run.add_argument("--model", type=Path, help="prepared local Faster Whisper model for optional ASR timing")
+    bench_run.add_argument("--speech", type=Path, help="local synthetic speech fixture for optional ASR timing")
+    bench_run.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    bench_run.add_argument("--language", help="optional ASR language")
+    bench_compare = bench_actions.add_parser("compare", help="compare two benchmark reports under matched conditions")
+    bench_compare.add_argument("baseline", type=Path)
+    bench_compare.add_argument("candidate", type=Path)
+    bench_compare.add_argument("--backends", action="store_true", help="allow encoder or ASR device differences")
     init = command("init", "Create a project and optionally import source files in one operation.")
     init.add_argument("directory", nargs="?", type=Path, help="default: current directory")
     init.add_argument("--id", dest="project_id", help="optional stable project ID")
@@ -291,6 +309,14 @@ def execute(args):
             return {"examples": list(EXAMPLES)}
         template = files("cutonaut").joinpath("examples", EXAMPLES[args.example])
         return json.loads(template.read_text(encoding="utf-8"))
+    if name == "benchmark":
+        from .benchmark import benchmark, compare_reports
+
+        if args.action == "compare":
+            return compare_reports(args.baseline, args.candidate, backend_comparison=args.backends)
+        return benchmark(args.directory, engine_python=args.engine_python, label=args.label, repeats=args.trials,
+                         encoder=args.encoder, source=args.source, field_start=args.field_start_ms,
+                         model=args.model, device=args.device, language=args.language, speech=args.speech)
     if name == "tts":
         from .tts import PARAMETERS, list_voices, prepare_voice, read_text, synthesize, tts_doctor
 

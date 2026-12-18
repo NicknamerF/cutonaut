@@ -237,6 +237,10 @@ For an arbitrary interval use `cutonaut evidence REQUEST.json --plan PLAN.json -
 
 For CEP 1.2 clip timelines, use `"stream_gains":[{"stream_index":1,"gain_db":-3}]` on a clip to balance streams before averaging. In a composition, select streams on independent audio items with gain, EQ, compression or denoise as requested. Independent audio placement supports J/L cuts, and buses support automation and ducking. The default `master_audio.peak_strategy` is `preserve`. Set `"peak_strategy":"limit"` with two-pass normalization and the limiter enabled to allow more gain before peak limiting. Compare the decoded results before choosing that processing.
 
+### Benchmark a local run
+
+Run `cutonaut benchmark run RUN_DIR --encoder cpu --trials 3 --json` for a synthetic technical baseline. Use `--encoder nvenc` for hardware encoding and `cutonaut benchmark compare BASELINE.json CANDIDATE.json --json` for matched versions. See the [benchmark guide](docs/BENCHMARKS.md) for private fixtures, optional CPU/CUDA ASR, and a human review rubric.
+
 ### Profile a local run
 
 Add `--profile --json` to `analyze`, `evidence`, `review-cuts`, `preview`, `preview-batch`, `audio-preflight`, `render` or `doctor`. The output includes wall-clock durations, stage call counts, backends actually used, Python's peak RSS and a CUDA ASR process VRAM sample when the driver exposes it. For comparable measurements, distinguish cold and warm caches. Dense SOURCE contact sheets share bounded decoding passes, and analytics can share a mono PCM decode when their source, stream and interval match exactly.

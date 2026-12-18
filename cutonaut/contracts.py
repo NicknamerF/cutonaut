@@ -469,6 +469,9 @@ def capabilities(machine, project=None):
         "supported_protocol_versions": list(VERSIONS),
         **({"project_id": project.id} if project else {}),
         "features": {
+            "benchmark": {"command": "benchmark run", "comparison": "benchmark compare", "suite_version": 1,
+                          "fixtures": ["synthetic", "private_local"], "encoders": ["cpu", "nvenc"],
+                          "optional_asr_devices": ["cpu", "cuda"], "technical_checks": "synthetic_oracles"},
             "tts": {"command": "tts", "backend": "piper", "device": "cpu", "optional_extra": "tts",
                     "voice_discovery": "tts voices", "readiness": "tts doctor --test",
                     "format": "pcm_s16le_wav", "registered_kind": "audio", "download_requires_flag": True},

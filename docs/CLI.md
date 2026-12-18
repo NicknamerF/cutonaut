@@ -165,3 +165,9 @@ Use `cutonaut catalog`, then `cutonaut catalog picture --protocol 1.2`. Request 
 Commands, parameters, models and licenses are listed in the [TTS guide](TTS.md).
 
 Команды, параметры, модели и лицензии перечислены в [руководстве TTS](TTS.md).
+
+### Benchmarks / Бенчмарки
+
+`benchmark run NEW_DIR` measures a fresh synthetic workflow. `benchmark compare` compares the reports. See [benchmark commands and the human review rubric](BENCHMARKS.md).
+
+`benchmark run NEW_DIR` измеряет синтетический сценарий в новом каталоге. Для сравнения отчётов используйте `benchmark compare`. См. [команды и методику человеческой проверки](BENCHMARKS.md).

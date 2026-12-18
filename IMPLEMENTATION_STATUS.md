@@ -198,3 +198,30 @@ The optional Piper 1.9.2 subprocess supports Denis (Russian) and rdh (Flemish Du
 Denis, тестовая фраза 5,530 с, PCM16 mono 22 050 Гц, 243 928 байт. Первый запрос 1,947 с, повторный 0,583 с на этой машине. Проверены флаг скачивания, целостность весов, параметры, декодированный WAV, повторное использование, размещение аудиоактива в CEP 1.0 и неизменность источника. Реальный backend проверен с Denis. rdh и оценка произношения на слух в этот прогон не входили.
 
 `python -m pytest -q -rs` с локальным Piper и Denis: 61 passed, 2 skipped, 2 subtests passed (160.45 s). Пропуски требуют локальной синтетической речи и весов ASR. Pytest предупредил о записи в существующий кеш.
+
+## #20. Technical benchmarks / Технические бенчмарки
+
+`benchmark run` creates a fresh project per trial and records subprocess time, output sizes, analytics and render cache counters, profiles and actual backends. `benchmark compare` checks matching inputs and host conditions. The private-field path was exercised with a synthetic video passed as explicit input. Personal media and human editorial ratings were outside the benchmark runs. The [benchmark guide](docs/BENCHMARKS.md) gives a separate review rubric.
+
+`benchmark run` начинает каждый прогон в новом проекте и записывает время CLI, объёмы ответов и артефактов, счётчики кэша, профили и фактические бэкенды. `benchmark compare` сверяет входы и условия. Полевой режим проверен на синтетическом ролике, переданном как явный вход. Пользовательские записи и человеческие оценки монтажа в замерах не использовались. Методика оценки находится в [руководстве](docs/BENCHMARKS.md).
+
+Windows 10, i5-10600KF, RTX 4060, FFmpeg 7.1, Faster Whisper tiny, локальная синтетическая речь SAPI. Медианы двух прогонов для каждой конфигурации, секунды полного CLI.
+
+| Stage / Этап | CPU and libx264 | CUDA and NVENC |
+|---|---:|---:|
+| Global analysis cold / warm | 0.546 / 0.430 | 0.543 / 0.441 |
+| ASR cold / warm | 3.299 / 0.570 | 2.626 / 0.571 |
+| Local evidence cold / warm | 0.678 / 0.560 | 0.731 / 0.572 |
+| Exact evidence cold / warm | 0.867 / 0.581 | 0.860 / 0.593 |
+| Preview first / repeat | 1.639 / 1.363 | 2.065 / 1.383 |
+| Mix preflight first / repeat | 1.636 / 1.490 | 1.688 / 1.476 |
+| Render first / repeat | 1.804 / 1.514 | 2.453 / 1.511 |
+
+- CPU analysis went from three cache misses to three hits. Compact/full capabilities were 151/12,477 CLI bytes. Overview, local evidence and exact evidence artifacts were 256,098, 4,169 and 37,496 bytes.
+- На CPU холодный анализ дал три промаха кэша, повторный — три попадания. Компактный и полный capabilities заняли 151 и 12 477 байт. Артефакты обзора, local и exact evidence заняли 256 098, 4 169 и 37 496 байт.
+- All six CPU, CUDA/NVENC and baseline trials matched 19 SOURCE PTS, two OUTPUT cut frames, 60 decoded output frames, and 144,000 pre-master samples. All five expected warning codes occurred in the draft and cut review. The control had zero warnings for those codes. Setup coverage was 0% in the draft and 100% in the control in both picture and sound.
+- Во всех шести прогонах CPU, CUDA/NVENC и предыдущей версии совпали 19 PTS SOURCE, два кадра склейки OUTPUT, 60 декодированных кадров и 144 000 семплов до мастеринга. Все пять ожидаемых кодов появились в черновике и проверке склеек. В контрольном варианте этих предупреждений не было. Покрытие подводки по видео и звуку составило 0% в черновике и 100% в контроле.
+- The CLI comparator checked the CPU baseline at `fed1730` against the new implementation under the same conditions. The smoke-sized workload gave first renders of 1.815 and 1.804 s and repeat renders of 1.608 and 1.514 s. These two-trial observations describe this fixture and machine.
+- Сравнение CLI проверено для CPU на `fed1730` и новой реализации при одинаковых условиях. Первый рендер занял 1,815 и 1,804 с, повторный — 1,608 и 1,514 с. Медианы двух прогонов относятся к этой фикстуре и машине.
+
+`python -m pytest -q -rs` с локальными Piper/Denis, Faster Whisper tiny и синтетической речью SAPI: 64 passed, 2 subtests passed (196.31 s). Пропусков нет. Pytest предупредил о записи в существующий кеш.
