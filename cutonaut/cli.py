@@ -122,6 +122,7 @@ def parser(machine_mode=False):
     request.add_argument("--model", type=Path, help="local Faster Whisper weights for local transcript items")
     request.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     request.add_argument("--language")
+    request.add_argument("--prompt", help="local vocabulary hint passed to Faster Whisper")
     request.add_argument("--allow-cpu-fallback", action="store_true")
     cache = command("cache", "Inspect or prune project analytics and validation checkpoints.")
     cache.add_argument("action", choices=("info", "prune"))
@@ -323,9 +324,11 @@ def execute(args):
             if name == "export":
                 return export_package(project, args.analysis_id or latest_analysis(project), args.protocol,
                                       allow_media=args.allow_media)
-            return evidence(project, read_json(args.request), args.allow_media, refresh=args.refresh,
-                            model=args.model or local_model(), device=args.device,
-                            language=args.language, allow_cpu_fallback=args.allow_cpu_fallback)
+            request = read_json(args.request)
+            return evidence(project, request, args.allow_media, refresh=args.refresh,
+                            model=args.model or local_model(), device=args.device, prompt=args.prompt,
+                            require_explicit_model=args.model is None, language=args.language,
+                            allow_cpu_fallback=args.allow_cpu_fallback)
         from .timeline import compile_plan
         plan = read_json(args.plan or Path("edit_plan.json"))
         timeline = compile_plan(project, plan)

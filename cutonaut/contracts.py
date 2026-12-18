@@ -325,6 +325,7 @@ def edit_version(version, *, standalone=True):
 
 EVIDENCE = {
     "word_transcript": ({"stream_index": INDEX}, ("stream_index",)),
+    "transcript_comparison": ({"stream_index": INDEX}, ("stream_index",)),
     "audio_metrics": ({"stream_index": INDEX}, ("stream_index",)),
     "event_list": ({"stream_index": INDEX}, ()),
     "frame": ({}, ()),
@@ -452,6 +453,10 @@ def capabilities(machine, project=None):
                               "exact": {"command": "evidence", "detail": "exact",
                                         "audio_window_ms": 20, "minimum_pause_ms": 80,
                                         "visual_changes": "native_frame_scene_heuristic"}},
+            "adaptive_asr": {"global_command": "analyze", "evidence_type": "transcript_comparison",
+                             "requires_baseline_analysis_id": True, "local_model_flag": "--model",
+                             "language_flag": "--language", "vocabulary_hint_flag": "--prompt",
+                             "one_model_per_batch": True, "confidence_calibrated": False},
             "local_evidence": {"requires_analysis_id": False, "optional_local_asr": True,
                                "media_requires_allow_media": True},
             "master_normalization": ["off", "two_pass"] if "loudnorm" in filters else [],

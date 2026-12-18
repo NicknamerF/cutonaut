@@ -35,3 +35,5 @@ Cutonaut захватывает системные блокировки снач
 В запросе `evidence_request` можно опустить `analysis_id` для исследования зарегистрированного источника до глобального анализа. В этом случае поле также отсутствует в `evidence_response`. Действуют те же SOURCE-координаты и ограничения доступа к медиа. Тип `frame` возвращает первый декодированный кадр внутри полуоткрытого диапазона. Манифесты анализа и edit plan по-прежнему используют `analysis_id`.
 
 Поле `detail` в запросах evidence допускает `"local"` и `"exact"`. Для `"exact"` требуется опустить `analysis_id`; ответ сохраняет выбранную детализацию. Кандидаты в визуальные изменения содержат PTS в SOURCE, тихие интервалы опираются на оконный RMS. Глобальный индекс `overview_file` экспортируется рядом с манифестом и оставляет формат edit plan прежним.
+
+Adaptive ASR evidence uses `transcript_comparison` with a baseline `analysis_id` and an explicitly selected local alternative model. It publishes both readings in an immutable evidence bundle. All coordinates refer to SOURCE. The [CLI reference](CLI.md#adaptive-asr) describes limits and advisory scores.

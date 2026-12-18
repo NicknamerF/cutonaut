@@ -16,6 +16,7 @@ from .overview import overview
 from .media import ffmpeg, hardware, media_input, seconds
 from .project import stream_of
 from .timeline import require
+from .transcript_review import compare, reviewed
 
 
 def export_package(project, analysis_id, version, *, allow_media=False):
@@ -94,7 +95,7 @@ def export_package(project, analysis_id, version, *, allow_media=False):
             "total_bytes": sum(file.stat().st_size for file in root.rglob("*") if file.is_file())}
 
 
-def evidence_item(project, state, item, root, allow_media, cache, asr, exact):
+def evidence_item(project, state, item, root, allow_media, cache, asr, exact, require_explicit_model):
     key, source = identifier(item["id"]), item["source_id"]
     start, end = item["start_ms"], item["end_ms"]
     entry = project.resource(source, ("source",))
@@ -109,10 +110,30 @@ def evidence_item(project, state, item, root, allow_media, cache, asr, exact):
               "status": "ready", "files": [], "warnings": []}
     if exact:
         require(end - start <= MAX_EXACT_MS, "EVIDENCE_LIMIT", "Exact intervals cover at most 10 seconds")
-    elif state is None and kind != "contact_sheet":
+    elif kind == "transcript_comparison" or (state is None and kind != "contact_sheet"):
         require(end - start <= MAX_LOCAL_MS, "EVIDENCE_LIMIT", "Local intervals cover at most 60 seconds")
     if kind == "contact_sheet" and not exact:
         require(item["step_ms"] >= 500, "EVIDENCE_LIMIT", "Use exact detail for frame steps below 500 ms")
+    if kind == "transcript_comparison":
+        require(state is not None, "ASR_BASELINE_REQUIRED", "Specify the baseline analysis_id")
+        require(not require_explicit_model, "ASR_MODEL_REQUIRED", "Select the alternative model with --model")
+        stream_of(entry, "audio", stream)
+        baseline_asr = state["features"]["transcript"]
+        require(stream in selected and baseline_asr["status"] == "ready", "ASR_BASELINE_UNAVAILABLE",
+                "The baseline must contain a transcription of the selected stream")
+        baseline = reviewed(rows_for(project, state, source, "word_transcript", start, end, stream))
+        alternative, backend = asr.rows(entry, stream, start, end)
+        alternative = reviewed(alternative)
+        filename = f"{key}.json"
+        comparison = compare(baseline, alternative, start, end)
+        provenance = {key: value for key, value in baseline_asr.items() if key != "coverage"}
+        write_json(root / filename, {"baseline": {"asr": provenance, "rows": baseline},
+                                     "alternative": {"asr": backend, "rows": alternative},
+                                     "comparison": comparison})
+        return {**result, "files": [filename], "metadata": {
+            "stream_index": stream, "comparison": comparison,
+            "token_similarity_method": "casefolded_whitespace_tokens_sequence_matcher",
+            "word_times": "estimated", "confidence_calibrated": False}}
     if kind in {"word_transcript", "event_list", "audio_metrics"}:
         metadata = {"selection": "intersecting_half_open_intervals"}
         if stream is not None:
@@ -153,6 +174,9 @@ def evidence_item(project, state, item, root, allow_media, cache, asr, exact):
                 rows.extend(silence_events(windows, end, audio_index, minimum=minimum, window_ms=window))
             rows.sort(key=lambda row: row.get("timestamp_ms", row.get("start_ms")))
             metadata["interpretation"] = "Technical cues for review; silence uses mono RMS below -50 dBFS"
+        if kind == "word_transcript":
+            rows = reviewed(rows)
+            metadata.update(word_times="estimated", confidence_calibrated=False)
         write_json(root / filename, rows)
         result.update(files=[filename], metadata=metadata)
         if kind == "audio_metrics":
@@ -195,19 +219,21 @@ def evidence_item(project, state, item, root, allow_media, cache, asr, exact):
 
 
 def evidence(project, request, allow_media=False, *, refresh=(), model=None, device="auto",
-             language=None, allow_cpu_fallback=False):
+             language=None, allow_cpu_fallback=False, prompt=None, require_explicit_model=False):
     cache = Checkpoints(project, refresh)
     validate_doc(request, "evidence_request")
     require(request["project_id"] == project.id, "WRONG_PROJECT", f"Expected project_id {project.id}")
     state = project.analysis(request["analysis_id"]) if "analysis_id" in request else None
     exact = request.get("detail") == "exact"
     if exact:
-        require(state is None, "EVIDENCE_DETAIL", "Omit analysis_id to measure exact evidence directly")
+        require(state is None or all(item["type"] == "transcript_comparison" for item in request["items"]),
+                "EVIDENCE_DETAIL", "Exact runs with analysis_id support only transcript comparison")
         duration = sum(max(0, item["end_ms"] - item["start_ms"]) for item in request["items"])
         require(duration <= MAX_EXACT_BATCH_MS, "EVIDENCE_LIMIT", "Exact batch covers at most 60 seconds")
-    elif state is None:
+    else:
         duration = sum(max(0, item["end_ms"] - item["start_ms"]) for item in request["items"]
-                       if item["type"] not in {"frame", "contact_sheet"})
+                       if item["type"] == "transcript_comparison"
+                       or (state is None and item["type"] not in {"frame", "contact_sheet"}))
         require(duration <= MAX_LOCAL_BATCH_MS, "EVIDENCE_LIMIT", "Local batch covers at most 300 seconds")
     frames = sum(1 if item["type"] == "frame" else len(range(item["start_ms"], item["end_ms"], item["step_ms"]))
                  for item in request["items"] if item["type"] in {"frame", "contact_sheet"})
@@ -222,7 +248,7 @@ def evidence(project, request, allow_media=False, *, refresh=(), model=None, dev
         base.mkdir(exist_ok=True)
     require(not root.exists(), "OUTPUT_EXISTS", "Use a fresh request_id for each evidence request", "/request_id")
     with ExitStack() as cleanup:
-        asr = LocalASR(cache, model, device, language, allow_cpu_fallback)
+        asr = LocalASR(cache, model, device, language, allow_cpu_fallback, prompt)
         cleanup.callback(asr.close)
         with publication(root, "create staging directory for"):
             if os.name == "nt":
@@ -237,7 +263,7 @@ def evidence(project, request, allow_media=False, *, refresh=(), model=None, dev
         results, size = [], 0
         for item in request["items"]:
             try:
-                result = evidence_item(project, state, item, stage, allow_media, cache, asr, exact)
+                result = evidence_item(project, state, item, stage, allow_media, cache, asr, exact, require_explicit_model)
                 item_size = sum((stage / file).stat().st_size for file in result["files"])
                 require(size + item_size <= 128 * 1024**2, "EVIDENCE_LIMIT", "Evidence response exceeds 128 MiB")
                 size += item_size

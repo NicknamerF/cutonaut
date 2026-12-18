@@ -52,3 +52,5 @@ See [AGPLv3 sections 1, 2, 5, 6 and 13](../LICENSE) and the [GNU FAQ on aggregat
 - **ASR models.** The two example model cards list MIT. Check the terms for any other locally provided weights. Model weights are not part of the Cutonaut distribution. [Small model](https://huggingface.co/Systran/faster-whisper-small) · [Large-v3-turbo model](https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo)
 
 The findings above apply to the pinned set and the inspected Windows artifacts. They do not certify every transitive native library, other platform builds, or rights beyond copyright licenses. Existing upstream notices remain with their corresponding components.
+
+For adaptive ASR, the pinned Faster Whisper code is MIT. Systran’s converted Tiny and Small weight cards separately list MIT. Cutonaut accepts local weights and the feature adds no model distribution or package dependency. [Faster Whisper 1.2.1 source license](https://github.com/SYSTRAN/faster-whisper/blob/v1.2.1/LICENSE) · [Tiny weights](https://huggingface.co/Systran/faster-whisper-tiny) · [Small weights](https://huggingface.co/Systran/faster-whisper-small)

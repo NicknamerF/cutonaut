@@ -261,3 +261,74 @@ def test_frame_uses_exact_pts_well_into_long_source(tmp_path):
     row = response["items"][0]
     assert row["status"] == "ready"
     assert row["metadata"]["frame"]["decoded_source_time_ms"] == "5400080"
+
+
+def test_transcript_comparison_batch_preserves_baseline(tmp_path, monkeypatch):
+    from cutonaut import analysis, local_evidence
+    from cutonaut.common import read_json
+    from cutonaut.exchange import evidence
+
+    project = multistream(tmp_path)
+    models = [tmp_path / name for name in ("tiny", "small")]
+    for model in models:
+        model.mkdir()
+        for name in ("model.bin", "config.json", "tokenizer.json"):
+            (model / name).write_bytes(model.name.encode())
+    monkeypatch.setattr(analysis.importlib.metadata, "version", lambda _: "fixture")
+    loaded, decoded = [], []
+
+    class Backend:
+        fallback_reason = None
+        device = "cpu"
+        compute_type = "int8"
+
+        def __init__(self, model, device, language, prompt):
+            self.baseline = model.name == "tiny"
+            loaded.append((model.name, device, language, prompt))
+
+        def transcribe(self, pcm):
+            decoded.append(len(pcm))
+            assert np.std(pcm) > .05
+            text = "green" if self.baseline else "blue"
+            return [{"text": text, "start": .1, "end": .6,
+                     "words": [{"word": text, "start": .1, "end": .6,
+                                "probability": .2 if self.baseline else .9}],
+                     "avg_logprob": -1.5 if self.baseline else -.2,
+                     "no_speech_prob": .1}], "en"
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(analysis, "Transcriber", Backend)
+    monkeypatch.setattr(local_evidence, "Transcriber", Backend)
+    global_result = analysis.analyze(project, streams=[2], model=models[0], device="cpu", language="en")
+    revision = global_result["analysis_id"]
+    manifest = project.root / "cache" / "analysis" / "manifests" / f"{revision}.json"
+    saved = file_hash(manifest)
+    item = {"source_id": "test", "type": "transcript_comparison", "id": "early",
+            "stream_index": 2, "start_ms": 0, "end_ms": 1000}
+    items = [item, {**item, "id": "late", "start_ms": 2000, "end_ms": 3000},
+             {**item, "id": "wrong_stream", "stream_index": 3}]
+    request = read_json(local_request(project, tmp_path, "adaptive", items,
+                                      analysis_id=revision, detail="exact"))
+    options = dict(model=models[1], language="en", device="cpu", prompt="Blue")
+    result = evidence(project, request, **options)
+    assert [row["status"] for row in result["response"]["items"]] == ["ready", "ready", "refused"]
+    result_dir = Path(result["package"])
+    reading = read_json(result_dir / "early.json")
+    assert reading["baseline"]["rows"][0]["text"] == "green"
+    assert reading["baseline"]["rows"][0]["asr_review_flags"] == ["low_word_probability", "low_segment_logprob"]
+    assert reading["alternative"]["rows"][0]["text"] == "blue"
+    assert reading["comparison"]["token_similarity"] == 0
+    assert reading["alternative"]["asr"]["vocabulary_hint_used"]
+    later = read_json(result_dir / "late.json")
+    assert later["baseline"]["rows"] == [] and later["alternative"]["rows"][0]["start_ms"] == 2100
+    assert loaded == [("tiny", "cpu", "en", None), ("small", "cpu", "en", "Blue")]
+    assert decoded == [160000, 16000, 16000]
+    repeated = evidence(project, {**request, "request_id": "reuse"}, **options)
+    assert repeated["cache"]["asr"] == {"hits": 2, "misses": 0}
+    assert len(loaded) == 2
+    changed = evidence(project, {**request, "request_id": "changed"}, **{**options, "prompt": "Green"})
+    assert changed["cache"]["asr"] == {"hits": 0, "misses": 2}
+    assert len(loaded) == 3 and file_hash(manifest) == saved
+    assert file_hash(result_dir / "early.json") == file_hash(Path(repeated["package"]) / "early.json")

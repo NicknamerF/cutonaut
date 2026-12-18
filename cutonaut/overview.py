@@ -8,6 +8,9 @@ from .analysis_cache import Checkpoints
 from .common import CutonautError, write_json
 from .local_evidence import frame_artifacts
 
+from .transcript_review import review_flags
+
+
 OVERVIEW_BINS = 24
 OVERVIEW_FRAMES = 12
 
@@ -30,7 +33,8 @@ def overview(project, state, sources, parts, root, allow_media):
         entry = project.resource(source_id, ("source",))
         streams = state.get("audio_streams", {}).get(source_id, entry["audio_streams"])
         for stream in streams:
-            stats = [{"windows": 0, "quiet_windows": 0, "peak_dbfs": None, "transcript_segments": 0}
+            stats = [{"windows": 0, "quiet_windows": 0, "peak_dbfs": None, "transcript_segments": 0,
+                      "flagged_transcript_segments": 0}
                      for _ in bins]
             for row in rows_for(project, state, source_id, "audio_metrics", 0, duration, stream):
                 bucket = stats[row["start_ms"] // step]
@@ -41,7 +45,9 @@ def overview(project, state, sources, parts, root, allow_media):
                     old = bucket["peak_dbfs"]
                     bucket["peak_dbfs"] = peak if old is None else max(old, peak)
             for row in rows_for(project, state, source_id, "word_transcript", 0, duration, stream):
-                stats[row["start_ms"] // step]["transcript_segments"] += 1
+                bucket = stats[row["start_ms"] // step]
+                bucket["transcript_segments"] += 1
+                bucket["flagged_transcript_segments"] += bool(review_flags(row))
             for bucket, metrics in zip(bins, stats):
                 bucket["audio"][str(stream)] = metrics
         record = {"source_id": source_id, "duration_ms": duration, "intervals": bins,

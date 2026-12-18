@@ -102,9 +102,10 @@ def local_audio_metrics(cache, entry, stream, start, end, window_ms=250):
 
 
 class LocalASR:
-    def __init__(self, cache, model, device, language, fallback):
+    def __init__(self, cache, model, device, language, fallback, prompt=None):
         self.cache, self.model, self.device, self.language = cache, model, device, language
         self.fallback = fallback
+        self.prompt = prompt
         self.backend = None
         self.model_stamp = None
 
@@ -125,7 +126,7 @@ class LocalASR:
                 raise CutonautError("ASR_NOT_INSTALLED", "Install cutonaut[asr] to transcribe", exit_code=3) from error
             self.model_stamp = model_key(self.model)
             if self.device == "auto" and self.fallback:
-                self.backend = Transcriber(self.model, self.device, self.language, None, self.fallback)
+                self.backend = Transcriber(self.model, self.device, self.language, self.prompt, self.fallback)
         return self.backend.device if self.backend else "cuda" if self.device == "auto" else self.device
 
     def rows(self, entry, stream, start, end):
@@ -133,7 +134,7 @@ class LocalASR:
 
         def recognize():
             if self.backend is None:
-                self.backend = Transcriber(self.model, device, self.language, None)
+                self.backend = Transcriber(self.model, device, self.language, self.prompt)
             with tempfile.TemporaryDirectory(prefix="local-asr-", dir=self.cache.project.root / "cache") as work:
                 pcm = decode_audio(entry, stream, start, end, Path(work) / "audio.f32")
             segments, detected = self.backend.transcribe(pcm)
@@ -145,9 +146,13 @@ class LocalASR:
 
         key = ["local-whisper-v2", entry["fingerprint"], stream, start, end, device, self.language,
                self.versions, self.model_stamp]
+        if self.prompt is not None:
+            key.append(self.prompt)
         _, data = self.cache.json("asr", key, recognize)
-        return bind_transcript(data["rows"], entry["id"], stream), {key: data[key] for key in
-                                                                  ("language", "device", "compute_type")}
+        backend = {key: data[key] for key in ("language", "device", "compute_type")}
+        backend.update(method="faster-whisper", version=self.versions[0], ctranslate2=self.versions[1],
+                       model_fingerprints=self.model_stamp, vocabulary_hint_used=bool(self.prompt))
+        return bind_transcript(data["rows"], entry["id"], stream), backend
 
 MAX_EXACT_MS = 10000
 MAX_EXACT_BATCH_MS = 60000
