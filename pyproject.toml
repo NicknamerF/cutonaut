@@ -28,7 +28,7 @@ cutonaut = "cutonaut.cli:main"
 packages = ["cutonaut"]
 
 [tool.setuptools.package-data]
-cutonaut = ["schemas/*.json", "examples/*.json", "AGENT_GUIDE.md", "SKILL.md"]
+cutonaut = ["schemas/*.json", "examples/*.json", "AGENT_GUIDE.md", "SKILL.md", "guide_topics/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -172,3 +172,11 @@ Windows, Python 3.11.9, FFmpeg, CPU. Полный `python -m pytest -q`: 50 pass
 Прокси оценены для обзорных задач. Обзорное разрешение уже используется в preview и visual evidence. Отдельные прокси требуют привязки VFR/PTS и проверки цветового и аудиотракта. На измеренных материалах выигрыш получен при работе с зарегистрированными источниками. Дополнительный параллелизм и прокси не включены, длительные полевые и 4K-материалы не замерялись.
 
 `python -m pytest -q -rs` с SAPI и Faster Whisper Tiny (CPU): 56 passed, 2 subtests passed за 154,28 с. Новая проверка на VFR сравнила байты JPEG и точные PTS 15 образцов с отдельными seek, подтвердила одно декодирование моно PCM для двух видов evidence и ноль запусков FFmpeg при попадании в кэш. Интеграционный тест подтвердил CPU-backend и тайминги сведения, мастеринга и измерения громкости. GPU-проверки выполнены отдельно от pytest.
+
+## #17. Editing topics / Темы монтажа
+
+`guide topics` lists five topics. Read one topic with `guide topics TOPIC --language en|ru`. The shipped `sound-bridge` plan covers independent picture and audio boundaries, an accent and subtitle delivery. The test binds it to a synthetic source, validates the plan and checks the incoming and outgoing frequencies in decoded OUTPUT audio plus source SHA-256.
+
+`guide topics` перечисляет пять тем. Команда `guide topics TOPIC --language en|ru` выдаёт одну тему. План `sound-bridge` показывает независимые границы картинки и аудио, звуковой акцент и выгрузку субтитров. Тест подставляет синтетический источник, валидирует план, проверяет частоты в декодированном аудио OUTPUT и SHA-256 исходника.
+
+`python -m pytest -q`: 55 passed, 2 skipped, 2 subtests passed (141.25 s). Windows ACL и реальные ASR-проверки зависят от окружения. Pytest предупредил о записи в существующий кеш. Оценка качества монтажа по-прежнему требует просмотра и прослушивания.

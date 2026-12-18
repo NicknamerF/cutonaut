@@ -147,3 +147,9 @@ The detector compares downscaled 96×54 8-bit luma images. Global and local mode
 `--profile` adds `performance` to analysis, evidence, cut review, previews, preflight, render and doctor results. Timings are inclusive wall time and nested stages can overlap. Backend labels distinguish the output encoder, CPU composition/mixing and actual ASR inference. Peak RSS is for the running Python process. On supported Unix systems the highest RSS of completed children is also reported. On CUDA ASR runs a worker VRAM snapshot is included when NVIDIA reports per-process usage. WDDM may return an unavailable value.
 
 `--profile` добавляет `performance` к результатам анализа, evidence, проверки склеек, предпросмотров, аудиопроверки, рендера и doctor. Измеряется фактическое время, включая вложенные стадии. Backend кодировщика, CPU-композиции/сведения и ASR указывается раздельно. Пиковый RSS относится к текущему процессу Python. На поддерживаемых Unix дополнительно сообщается максимальный RSS завершённых дочерних процессов. Для CUDA ASR выводится снимок VRAM рабочего процесса, если драйвер NVIDIA сообщает данные по процессам. В WDDM значение может отсутствовать.
+
+### Editing topics / Темы монтажа
+
+Run `cutonaut guide topics` for the editing index, then `cutonaut guide topics sound` (or `--language ru`) for one topic. `cutonaut examples sound-bridge` gives a CEP 1.2 J/L-cut plan. Bind the project, analysis, source and stream IDs to a local recording at least three seconds long.
+
+Вызовите `cutonaut guide topics`, чтобы увидеть темы, затем `cutonaut guide topics sound --language ru`, чтобы прочитать один раздел. `cutonaut examples sound-bridge` выводит план CEP 1.2 с J/L-склейками. Подставьте ID проекта и анализа, ID записи длительностью от трёх секунд и номера её потоков.

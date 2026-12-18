@@ -275,3 +275,48 @@ def test_dense_evidence_matches_independent_vfr_seeks_and_shares_pcm(tmp_path):
     warm = cli(project, "evidence", file, "--allow-media", "--profile")
     assert "ffmpeg" not in warm["performance"]["stages"]
     assert file_hash(Path(warm["package"]) / "sheet.jpg") == file_hash(bundle / "sheet.jpg")
+
+
+def test_packaged_editing_topics_and_sound_bridge(edit_project, tmp_path):
+    project, source, baseline = edit_project
+    index = cli(project, "guide", "topics")
+    assert [row["id"] for row in index["topics"]] == ["story", "picture", "text", "sound", "review"]
+    for row in index["topics"]:
+        for language in ("en", "ru"):
+            result = cli(project, "guide", "topics", row["id"], "--language", language)
+            assert result["topic"] == row["id"] and result["language"] == language
+            assert result["guide"].startswith("# ")
+    example = cli(project, "examples", "sound-bridge")
+    example.pop("ok", None)
+    example.update(project_id=project.id, analysis_id=baseline["analysis_id"])
+    composition = example["composition"]
+    for track in composition["video_tracks"] + composition["audio_tracks"]:
+        for item in track["items"]:
+            if "source_id" in item:
+                item["source_id"] = "test"
+    composition["audio_tracks"][1]["items"][0]["stream_index"] = 2
+    path = tmp_path / "bridge.json"
+    write_json(path, example)
+    cli(project, "validate", path)
+    request = tmp_path / "bridge-evidence.json"
+    write_json(request, {"kind": "evidence_request", "protocol_version": "1.2",
+                         "project_id": project.id, "plan_id": example["plan_id"], "request_id": "bridge",
+                         "items": [{"id": "bridge", "type": "output_review", "start_ms": 0, "end_ms": 2000}]})
+    before = file_hash(source)
+    result = cli(project, "evidence", request, "--plan", path, "--allow-media")
+    mix = Path(result["package"]) / "bridge-mix.wav"
+    pcm = tmp_path / "bridge.f32"
+    ffmpeg(["-i", mix, "-f", "f32le", pcm])
+    audio = np.fromfile(pcm, dtype="<f4").reshape(-1, 2)
+    assert len(audio) == 96000
+
+    def amplitude(frequency, start, end):
+        samples = audio[start:end, 0]
+        carrier = np.exp(-2j * np.pi * frequency * np.arange(len(samples)) / 48000)
+        return abs(samples @ carrier) / len(samples)
+
+    assert amplitude(660, 24000, 28800) < 1e-4
+    assert amplitude(660, 38400, 43200) > .005  # J-cut before picture changes
+    assert amplitude(440, 50400, 55200) > .05  # L-cut after picture changes
+    assert amplitude(440, 62400, 67200) < 1e-4
+    assert file_hash(source) == before

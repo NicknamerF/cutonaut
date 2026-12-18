@@ -1,0 +1,4 @@
+# Titles and subtitles
+Give a title one job: identify a person, establish a time or place, or explain a term. Leave enough reading time, check legibility over the brightest and busiest frames, and keep it away from action and subtitles. A basic caption uses `overlays` (CEP 1.0+). Use upper-track `text` items for precise placement and styling (1.1+). Animate only when it guides reading. Start keyframes at ELEMENT offset zero.
+
+Write subtitle cues from verified speech and split by phrases. Re-time them to OUTPUT after picture changes. For burned-in cues use timed text items. In 1.2 `delivery.subtitles` can export SRT or VTT from selected text item IDs. Check names, timing, clipping and contrast in a preview. See `examples edit-plan`, `examples keyframes` and `examples sound-bridge` for the different placements.

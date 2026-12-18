@@ -1,0 +1,4 @@
+# Voice, music and silence
+Place speech first. For a J-cut start the incoming voice before the picture changes. For an L-cut extend the outgoing voice under the next picture. Use independent `audio_tracks` in a composition (1.1+) and each audio item's own SOURCE start and OUTPUT placement. The `sound-bridge` example cuts picture at 1000 ms, leads incoming audio by 250 ms and hangs outgoing audio over by 250 ms. Listen to the overlap and shorten it if two voices compete.
+
+Import music, ambience and sound effects as audio assets. Give music and dialogue separate buses, lower music manually or use ducking, and audition the entrance and release. A short effect can clarify an action; leave it out if the recorded sound already does the job. Preserve purposeful silence or carry matched room tone across a hole. Run `audio-preflight` and listen at matched playback volume before adjusting mastering. The example uses a quiet tone as a stand-in for an accent.

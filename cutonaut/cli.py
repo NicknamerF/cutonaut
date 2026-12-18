@@ -14,12 +14,14 @@ from .asr_environment import MODEL_REPOS, cached_models, local_model, missing_mo
 from .common import CutonautError, atomic_text, digest, notice, publication, read_json, write_json
 from .cli_output import check_result_options, collection_options, compact_result, field_option
 from .contracts import KINDS, VERSIONS, capabilities, schema_for
+from .editing_guide import LANGUAGES, TOPICS, editing_guide
 from .media import MEDIA_SUFFIXES, cuda_dll_inventory, hardware, probe, summarize
 from .project import Project
 
 
 EXAMPLES = {
     "edit-plan": "edit_plan.json",
+    "sound-bridge": "sound_bridge.json",
     "keyframes": "keyframes.json",
     "evidence-request": "evidence_request.json",
     "local-evidence-request": "local_evidence_request.json",
@@ -67,7 +69,10 @@ def parser(machine_mode=False):
         sub.machine_mode = machine_mode
         return sub
 
-    command("guide", "Read the installed agent workflow.")
+    guide = command("guide", "Read the installed workflow or retrieve an editing topic.")
+    guide.add_argument("section", nargs="?", choices=("topics",))
+    guide.add_argument("topic", nargs="?", choices=tuple(TOPICS))
+    guide.add_argument("--language", choices=LANGUAGES, default="en")
     skill = command("skill", "Print the packaged skill or install it in an explicit skills directory.")
     skill.add_argument("--install", type=Path, metavar="SKILLS_DIR",
                        help="write or update SKILLS_DIR/cutonaut/SKILL.md")
@@ -234,6 +239,8 @@ def maintain_render_cache(project):
 def execute(args):
     name = args.command
     if name == "guide":
+        if args.section == "topics":
+            return editing_guide(args.topic, args.language)
         return {"guide": files("cutonaut").joinpath("AGENT_GUIDE.md").read_text(encoding="utf-8")}
     if name == "skill":
         skill = files("cutonaut").joinpath("SKILL.md").read_text(encoding="utf-8")
@@ -501,7 +508,7 @@ def main(argv=None):
             result = compact_result(parsed, result)
         if profile is not None:
             result["performance"] = profile.report()
-        if parsed.command == "guide" and not machine_mode:
+        if parsed.command == "guide" and "guide" in result and not machine_mode:
             print(result["guide"], end="")
         elif parsed.command == "skill" and "skill" in result and not machine_mode:
             print(result["skill"], end="")

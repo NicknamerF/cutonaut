@@ -469,6 +469,8 @@ def capabilities(machine, project=None):
         "supported_protocol_versions": list(VERSIONS),
         **({"project_id": project.id} if project else {}),
         "features": {
+            "editing_guide": {"command": "guide topics", "languages": ["en", "ru"],
+                              "example": "sound-bridge"},
             "video_effects": list(BASIC_VIDEO),
             "audio_effects": [fx for fx in LEGACY_AUDIO if fx != "denoise" or "afftdn" in filters],
             "overlays": ["caption", "image_overlay"], "audio_bed": True,

@@ -1,0 +1,4 @@
+# Investigate and compare
+Start with the exported overview, then request neighboring SOURCE intervals with local evidence. Use exact detail around the potential join. Check the setup and outcome in the recording. If using event cards, record context links and uncertainty, then pass the relevant card IDs to `review-cuts`. Check black frames, clipped words, unplanned silence and the projected card ranges against OUTPUT evidence.
+
+Create two full plans for one question, such as whether a 250 ms J-cut makes a change of scene easier to follow. Use `preview-batch A.json B.json --start-ms 500 --end-ms 2000` with common settings. Watch the same interval and listen at matched levels. Judge whether each version preserves context, whether pauses read as intentional and whether speech stays clear. Keep the simpler version when the alternative adds no discernible value.

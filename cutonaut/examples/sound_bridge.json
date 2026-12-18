@@ -1,0 +1,151 @@
+{
+  "kind": "edit_plan",
+  "protocol_version": "1.2",
+  "project_id": "cutonaut_demo",
+  "analysis_id": "replace_with_analysis_id",
+  "plan_id": "sound_bridge",
+  "output": {
+    "width": 640,
+    "height": 360,
+    "fps_num": 24
+  },
+  "composition": {
+    "duration_ms": 2000,
+    "video_tracks": [
+      {
+        "track_id": "scene",
+        "items": [
+          {
+            "item_id": "first",
+            "type": "video",
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "source_id": "demo_source",
+            "stream_index": 0,
+            "retime": {
+              "source_start_ms": 0,
+              "segments": [
+                {
+                  "mode": "rate",
+                  "rate": 1,
+                  "duration_ms": 1000
+                }
+              ]
+            }
+          },
+          {
+            "item_id": "second",
+            "type": "video",
+            "start_ms": 1000,
+            "duration_ms": 1000,
+            "source_id": "demo_source",
+            "stream_index": 0,
+            "retime": {
+              "source_start_ms": 2000,
+              "segments": [
+                {
+                  "mode": "rate",
+                  "rate": 1,
+                  "duration_ms": 1000
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "track_id": "labels",
+        "items": [
+          {
+            "item_id": "label",
+            "type": "text",
+            "start_ms": 1000,
+            "duration_ms": 1000,
+            "transform": {
+              "y": 0.82
+            },
+            "text": {
+              "content": "Second scene",
+              "size_rel": 0.065
+            }
+          }
+        ]
+      }
+    ],
+    "audio_tracks": [
+      {
+        "track_id": "outgoing",
+        "items": [
+          {
+            "item_id": "first_sound",
+            "type": "audio",
+            "start_ms": 0,
+            "duration_ms": 1250,
+            "source_id": "demo_source",
+            "stream_index": 1,
+            "retime": {
+              "source_start_ms": 0,
+              "segments": [
+                {
+                  "mode": "rate",
+                  "rate": 1,
+                  "duration_ms": 1250
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "track_id": "incoming",
+        "items": [
+          {
+            "item_id": "second_sound",
+            "type": "audio",
+            "start_ms": 750,
+            "duration_ms": 1250,
+            "source_id": "demo_source",
+            "stream_index": 1,
+            "retime": {
+              "source_start_ms": 1750,
+              "segments": [
+                {
+                  "mode": "rate",
+                  "rate": 1,
+                  "duration_ms": 1250
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "track_id": "accents",
+        "items": [
+          {
+            "item_id": "cue",
+            "type": "tone",
+            "start_ms": 1400,
+            "duration_ms": 120,
+            "waveform": "sine",
+            "frequency_hz": 660,
+            "audio": {
+              "gain_db": -24
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "delivery": {
+    "subtitles": [
+      {
+        "artifact_id": "captions",
+        "format": "srt",
+        "item_ids": [
+          "label"
+        ]
+      }
+    ]
+  }
+}

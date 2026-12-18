@@ -81,6 +81,8 @@ Project commands use OS locks on `.cutonaut.lock` and the legacy `.crabcut.lock`
 
 ## AI Agent Integration
 
+Run `cutonaut guide topics` for the editing index, then `cutonaut guide topics sound` (or `--language ru`) for one topic. `cutonaut examples sound-bridge` gives a CEP 1.2 J/L-cut plan. Bind the project, analysis, source and stream IDs to a local recording at least three seconds long.
+
 With terminal access, an agent can run the CLI directly and read JSON results or errors from stdout. In a manual handoff, send the agent the directory returned by `export` and save its reply as an edit plan. An external service receives the files you share with it. Review exported transcripts and evidence before sharing them.
 
 For a revision, save a complete new plan with a new `plan_id` and set `parent_plan_id` to the previous saved plan's ID. Reuse the same `analysis_id`. The transcript files stay as they are.
