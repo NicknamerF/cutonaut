@@ -200,3 +200,7 @@ After `cutonaut init` and `cutonaut import FILE`, use `cutonaut examples local-e
 ### Refine speech recognition
 
 Run `cutonaut analyze --source SOURCE --stream 2 --model TINY_DIR --device cpu --language en --json` for the first pass. Look for `flagged_transcript_segments` in the exported overview. Set the request’s `analysis_id` to the baseline ID and batch `transcript_comparison` items with source ID, audio `stream_index` and half-open SOURCE intervals. Run `cutonaut evidence request.json --model SMALL_DIR --device cpu --language en --prompt "names and terms" --json`. Each saved JSON file contains both readings and token similarity. A cached range can be reused, and the original revision stays intact. Probabilities, review flags and word times need listening checks. See [Evidence CLI](docs/CLI.md).
+
+### Review audio events
+
+Request `audio_events` with an audio `stream_index` via `cutonaut evidence request.json --json`. It locates quiet spans, abrupt RMS changes, near-full-scale samples and sustained shifts in spectral balance. Exact detail uses 20 ms level windows. An optional baseline `analysis_id` supplies ASR review flags. Global overview bins summarize level changes and near-full-scale windows from the existing analysis. These cues describe the selected mono mix. Laughter, shouts, interruptions, overlapping speech, speaker identity, background sources and emotions require separate assessment. No diarization weights are needed. See [Evidence CLI](docs/CLI.md).

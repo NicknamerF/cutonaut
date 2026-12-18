@@ -128,6 +128,48 @@
                 "pattern": "^[A-Za-z0-9_-]{1,80}$"
               },
               "type": {
+                "const": "audio_events"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "stream_index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "source_id",
+              "start_ms",
+              "end_ms",
+              "stream_index"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "type": {
                 "const": "audio_metrics"
               },
               "source_id": {

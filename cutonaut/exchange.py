@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .analysis import rows_for, scenes, silence_events
 from .analysis_cache import Checkpoints
+from .audio_review import audio_events
 from .common import CutonautError, atomic_text, identifier, publication, stable_json, timestamp, write_json
 from .contracts import capabilities, edit_version, validate_doc
 from .local_evidence import (EXACT_AUDIO_WINDOW_MS, EXACT_PAUSE_MS, MAX_EXACT_BATCH_MS, MAX_EXACT_MS,
@@ -16,7 +17,10 @@ from .overview import overview
 from .media import ffmpeg, hardware, media_input, seconds
 from .project import stream_of
 from .timeline import require
-from .transcript_review import compare, reviewed
+from .transcript_review import compare, review_flags, reviewed
+
+
+DIRECT_EVIDENCE = {"transcript_comparison", "audio_events"}
 
 
 def export_package(project, analysis_id, version, *, allow_media=False):
@@ -110,10 +114,31 @@ def evidence_item(project, state, item, root, allow_media, cache, asr, exact, re
               "status": "ready", "files": [], "warnings": []}
     if exact:
         require(end - start <= MAX_EXACT_MS, "EVIDENCE_LIMIT", "Exact intervals cover at most 10 seconds")
-    elif kind == "transcript_comparison" or (state is None and kind != "contact_sheet"):
+    elif kind in DIRECT_EVIDENCE or (state is None and kind != "contact_sheet"):
         require(end - start <= MAX_LOCAL_MS, "EVIDENCE_LIMIT", "Local intervals cover at most 60 seconds")
     if kind == "contact_sheet" and not exact:
         require(item["step_ms"] >= 500, "EVIDENCE_LIMIT", "Use exact detail for frame steps below 500 ms")
+    if kind == "audio_events":
+        stream_of(entry, "audio", stream)
+        window = EXACT_AUDIO_WINDOW_MS if exact else 250
+        pause = EXACT_PAUSE_MS if exact else 500
+        rows = list(audio_events(cache, entry, stream, start, end, window, pause))
+        baseline_used = (state is not None and stream in selected
+                         and state["features"]["transcript"]["status"] == "ready")
+        if baseline_used:
+            for segment in rows_for(project, state, source, "word_transcript", start, end, stream):
+                if flags := review_flags(segment):
+                    rows.append({"type": "asr_review", "stream_index": stream, "detector": "asr_review_flags",
+                                 "segment_id": segment["segment_id"], "flags": flags,
+                                 "start_ms": max(start, segment["start_ms"]),
+                                 "end_ms": min(end, segment["end_ms"])})
+        rows.sort(key=lambda row: row.get("timestamp_ms", row.get("start_ms")))
+        filename = f"{key}.json"
+        write_json(root / filename, rows)
+        return {**result, "files": [filename], "metadata": {
+            "stream_index": stream, "window_ms": window, "minimum_quiet_ms": pause,
+            "baseline_asr_used": baseline_used,
+            "interpretation": "Mono waveform and spectrum cues; audition to identify the sound or speech"}}
     if kind == "transcript_comparison":
         require(state is not None, "ASR_BASELINE_REQUIRED", "Specify the baseline analysis_id")
         require(not require_explicit_model, "ASR_MODEL_REQUIRED", "Select the alternative model with --model")
@@ -226,13 +251,13 @@ def evidence(project, request, allow_media=False, *, refresh=(), model=None, dev
     state = project.analysis(request["analysis_id"]) if "analysis_id" in request else None
     exact = request.get("detail") == "exact"
     if exact:
-        require(state is None or all(item["type"] == "transcript_comparison" for item in request["items"]),
-                "EVIDENCE_DETAIL", "Exact runs with analysis_id support only transcript comparison")
+        require(state is None or all(item["type"] in DIRECT_EVIDENCE for item in request["items"]),
+                "EVIDENCE_DETAIL", "Exact runs with analysis_id require direct evidence types")
         duration = sum(max(0, item["end_ms"] - item["start_ms"]) for item in request["items"])
         require(duration <= MAX_EXACT_BATCH_MS, "EVIDENCE_LIMIT", "Exact batch covers at most 60 seconds")
     else:
         duration = sum(max(0, item["end_ms"] - item["start_ms"]) for item in request["items"]
-                       if item["type"] == "transcript_comparison"
+                       if item["type"] in DIRECT_EVIDENCE
                        or (state is None and item["type"] not in {"frame", "contact_sheet"}))
         require(duration <= MAX_LOCAL_BATCH_MS, "EVIDENCE_LIMIT", "Local batch covers at most 300 seconds")
     frames = sum(1 if item["type"] == "frame" else len(range(item["start_ms"], item["end_ms"], item["step_ms"]))

@@ -332,3 +332,40 @@ def test_transcript_comparison_batch_preserves_baseline(tmp_path, monkeypatch):
     assert changed["cache"]["asr"] == {"hits": 0, "misses": 2}
     assert len(loaded) == 3 and file_hash(manifest) == saved
     assert file_hash(result_dir / "early.json") == file_hash(Path(repeated["package"]) / "early.json")
+
+
+def test_audio_event_review_uses_decoded_signal_and_cache(tmp_path):
+    source = tmp_path / "acoustic-changes.wav"
+    ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono:d=0.5",
+            "-f", "lavfi", "-i", "aevalsrc=0.04*sin(2*PI*200*t):s=16000:d=1",
+            "-f", "lavfi", "-i", "aevalsrc=0.99999*sin(2*PI*200*t):s=16000:d=0.5",
+            "-f", "lavfi", "-i", "aevalsrc=0.4*sin(2*PI*4000*t):s=16000:d=1",
+            "-filter_complex", "[0:a][1:a][2:a][3:a]concat=n=4:v=0:a=1[a]",
+            "-map", "[a]", "-c:a", "pcm_f32le", source])
+    project = Project.init(tmp_path / "project")
+    project.register(source, media_id="test")
+    baseline = cli(project, "analyze", "--skip-asr")
+    overview = json.loads(Path(cli(project, "export", baseline["analysis_id"])["overview_file"]).read_text())
+    bins = overview["sources"][0]["intervals"]
+    assert sum(row["audio"]["0"]["level_changes"] for row in bins) >= 2
+    assert sum(row["audio"]["0"]["near_full_scale_windows"] for row in bins) == 2
+
+    item = {"source_id": "test", "type": "audio_events", "id": "cues",
+            "stream_index": 0, "start_ms": 0, "end_ms": 3000}
+    out = cli(project, "evidence", local_request(project, tmp_path, "audio_cues", [item]))
+    rows = json.loads((Path(out["package"]) / "cues.json").read_text())
+    assert {row["type"] for row in rows} == {
+        "quiet_span", "level_change", "near_full_scale", "spectral_balance_change"}
+    assert (rows[0]["start_ms"], rows[0]["end_ms"]) == (0, 500)
+    jump = next(row for row in rows if row.get("timestamp_ms") == 1500)
+    assert jump["type"] == "level_change" and jump["delta_db"] > 25
+    spectrum = next(row for row in rows if row["type"] == "spectral_balance_change")
+    assert spectrum["timestamp_ms"] == 2000 and spectrum["distance"] > .9
+    assert spectrum["before_energy_share"][0] > .95 and spectrum["after_energy_share"][-1] > .95
+    again = cli(project, "evidence", local_request(project, tmp_path, "same_cues", [item]))
+    assert again["cache"] == {"audio": {"hits": 1, "misses": 0}}
+    exact = cli(project, "evidence", local_request(project, tmp_path, "exact_cues", [item],
+                                                   detail="exact", analysis_id=baseline["analysis_id"]))
+    metadata = json.loads(Path(exact["response_file"]).read_text())["items"][0]["metadata"]
+    assert metadata["window_ms"] == 20 and metadata["minimum_quiet_ms"] == 80
+    assert not metadata["baseline_asr_used"]

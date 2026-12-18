@@ -326,6 +326,7 @@ def edit_version(version, *, standalone=True):
 EVIDENCE = {
     "word_transcript": ({"stream_index": INDEX}, ("stream_index",)),
     "transcript_comparison": ({"stream_index": INDEX}, ("stream_index",)),
+    "audio_events": ({"stream_index": INDEX}, ("stream_index",)),
     "audio_metrics": ({"stream_index": INDEX}, ("stream_index",)),
     "event_list": ({"stream_index": INDEX}, ()),
     "frame": ({}, ()),
@@ -457,6 +458,12 @@ def capabilities(machine, project=None):
                              "requires_baseline_analysis_id": True, "local_model_flag": "--model",
                              "language_flag": "--language", "vocabulary_hint_flag": "--prompt",
                              "one_model_per_batch": True, "confidence_calibrated": False},
+            "audio_event_review": {
+                "evidence_type": "audio_events", "cache_group": "audio",
+                "measures": ["quiet_span", "level_change", "near_full_scale", "spectral_balance_change"],
+                "optional_baseline_cue": "asr_review",
+                "unavailable": ["laughter", "shout", "interruption", "overlapping_speech", "diarization",
+                                "background_separation", "emotions"]},
             "local_evidence": {"requires_analysis_id": False, "optional_local_asr": True,
                                "media_requires_allow_media": True},
             "master_normalization": ["off", "two_pass"] if "loudnorm" in filters else [],

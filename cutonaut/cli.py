@@ -118,7 +118,7 @@ def parser(machine_mode=False):
     export.add_argument("--allow-media", action="store_true", help="include sparse local overview frames")
     request = command("evidence", "Answer a bounded evidence request using local project data.")
     request.add_argument("request", type=Path)
-    request.add_argument("--refresh", choices=("frames", "local", "asr"), action="append", default=[])
+    request.add_argument("--refresh", choices=("frames", "local", "asr", "audio"), action="append", default=[])
     request.add_argument("--model", type=Path, help="local Faster Whisper weights for local transcript items")
     request.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     request.add_argument("--language")

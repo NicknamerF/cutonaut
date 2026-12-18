@@ -37,3 +37,5 @@ Cutonaut захватывает системные блокировки снач
 Поле `detail` в запросах evidence допускает `"local"` и `"exact"`. Для `"exact"` требуется опустить `analysis_id`; ответ сохраняет выбранную детализацию. Кандидаты в визуальные изменения содержат PTS в SOURCE, тихие интервалы опираются на оконный RMS. Глобальный индекс `overview_file` экспортируется рядом с манифестом и оставляет формат edit plan прежним.
 
 Adaptive ASR evidence uses `transcript_comparison` with a baseline `analysis_id` and an explicitly selected local alternative model. It publishes both readings in an immutable evidence bundle. All coordinates refer to SOURCE. The [CLI reference](CLI.md#adaptive-asr) describes limits and advisory scores.
+
+`audio_events` measures the requested stream directly. An optional baseline ID adds ASR review cues where available. Rows name their detector and carry a half-open SOURCE interval or a point timestamp. See the [audio-event thresholds](CLI.md#audio-event-evidence).

@@ -6,6 +6,7 @@ import tempfile
 from .analysis import rows_for
 from .analysis_cache import Checkpoints
 from .common import CutonautError, write_json
+from .audio_review import level_change
 from .local_evidence import frame_artifacts
 
 from .transcript_review import review_flags
@@ -34,11 +35,16 @@ def overview(project, state, sources, parts, root, allow_media):
         streams = state.get("audio_streams", {}).get(source_id, entry["audio_streams"])
         for stream in streams:
             stats = [{"windows": 0, "quiet_windows": 0, "peak_dbfs": None, "transcript_segments": 0,
-                      "flagged_transcript_segments": 0}
+                      "flagged_transcript_segments": 0, "level_changes": 0,
+                      "near_full_scale_windows": 0}
                      for _ in bins]
+            previous = None
             for row in rows_for(project, state, source_id, "audio_metrics", 0, duration, stream):
                 bucket = stats[row["start_ms"] // step]
                 bucket["windows"] += 1
+                bucket["near_full_scale_windows"] += row.get("near_clip_fraction", 0) >= .01
+                bucket["level_changes"] += previous is not None and level_change(previous, row, stream) is not None
+                previous = row
                 level, peak = row["rms_dbfs"], row["sample_peak_dbfs"]
                 bucket["quiet_windows"] += level is None or level < -50
                 if peak is not None:
