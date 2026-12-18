@@ -23,6 +23,7 @@ EXAMPLES = {
     "keyframes": "keyframes.json",
     "evidence-request": "evidence_request.json",
     "local-evidence-request": "local_evidence_request.json",
+    "event-card": "event_card.json",
 }
 
 
@@ -125,6 +126,20 @@ def parser(machine_mode=False):
     request.add_argument("--language")
     request.add_argument("--prompt", help="local vocabulary hint passed to Faster Whisper")
     request.add_argument("--allow-cpu-fallback", action="store_true")
+    cards = command("event-card", "Save and read optional project-local event cards.")
+    card_actions = cards.add_subparsers(dest="action", required=True)
+    save = card_actions.add_parser("save", help="create a card or replace its current revision")
+    save.add_argument("document", type=Path)
+    get = card_actions.add_parser("get", help="retrieve a card by ID")
+    get.add_argument("card_id")
+    field_option(get)
+    listing = card_actions.add_parser("list", help="page through cards in SOURCE order")
+    listing.add_argument("--source", help="limit results to a registered source ID")
+    listing.add_argument("--start-ms", type=millis)
+    listing.add_argument("--end-ms", type=millis)
+    collection_options(listing)
+    for action in (save, get, listing):
+        action.machine_mode = machine_mode
     cache = command("cache", "Inspect or prune project analytics and validation checkpoints.")
     cache.add_argument("action", choices=("info", "prune"))
     cache.add_argument("--group", choices=tuple(CACHE_GROUPS))
@@ -258,6 +273,16 @@ def execute(args):
     if name == "analyze" and args.input and not (directory / "project.json").exists():
         Project.init(directory)
     project = Project(directory)
+    if name == "event-card":
+        from .event_cards import get_card, list_cards, save_card
+
+        if args.action == "save":
+            return save_card(project, read_json(args.document))
+        with project.lock_at(project.root):
+            project.reload()
+            if args.action == "get":
+                return get_card(project, args.card_id)
+            return {"items": list_cards(project, source=args.source, start=args.start_ms, end=args.end_ms)}
     with project.lock_at(project.root):
         project.reload()
         if name == "import":

@@ -208,3 +208,7 @@ Request `audio_events` with an audio `stream_index` via `cutonaut evidence reque
 ### Review visual activity
 
 Add `--visual-review` to `cutonaut analyze` for per-bin activity and representative frames in the exported overview. Request `visual_metrics` for adjacent-frame luma differences, black sampling runs, static and repeated samples, and representative SOURCE times. Use `adaptive_contact_sheet` with `max_frames` and `cutonaut evidence request.json --allow-media --json` for a timestamp-labeled sheet with denser coverage near strong changes. Exact detail measures native decoded frames in a short range. Lighting, cuts and camera movement can all change luma. OCR and visual embeddings are optional candidates outside this implementation. See [Evidence CLI](docs/CLI.md).
+
+### Save event cards
+
+Use `cutonaut examples event-card` and `cutonaut schema event-card` to prepare a card. Give it a registered source, half-open SOURCE range and optional evidence references by request and item ID. Store agent annotations and proposed relationships with explicit uncertainty. Save with `cutonaut event-card save card.json --json`, read a compact list with `cutonaut event-card list --source SOURCE --limit 10 --json`, or fetch a document with `cutonaut event-card get CARD --full --json`. To update, include the current revision. Cards can describe setup, event, reaction and conclusion, and editing works without them. See [Evidence CLI](docs/CLI.md).

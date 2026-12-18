@@ -347,6 +347,23 @@ def exchange_schema(kind):
         return obj({**fields, "request_id": ID, "detail": enum("local", "exact"),
                     "items": arr(one(*variants), 20, 1)},
                    ("kind", "protocol_version", "project_id", "request_id", "items"))
+    if kind == "event_card":
+        del fields["analysis_id"]
+        uncertainty = enum("low", "medium", "high", "unknown")
+        evidence_ref = obj({"request_id": ID, "item_id": ID}, ("request_id", "item_id"))
+        annotation = obj({"kind": enum("action", "utterance", "visual_change", "outcome", "reaction",
+                                      "context", "other"),
+                          "text": string(500), "uncertainty": uncertainty},
+                         ("kind", "text", "uncertainty"))
+        link = obj({"card_id": ID, "relation": enum("precedes", "context_for", "response_to", "result_of",
+                                                   "related_to"),
+                    "uncertainty": uncertainty, "note": string(250)},
+                   ("card_id", "relation", "uncertainty"))
+        extra = {"card_id": ID, "revision": num(0, 2**31 - 1, integer=True), "source_id": ID,
+                 "time_space": const("SOURCE"), **INTERVAL, "title": string(120),
+                 "evidence": arr(evidence_ref, 20), "annotations": arr(annotation, 12), "links": arr(link, 20)}
+        return obj({**fields, **extra}, ("kind", "protocol_version", "project_id", "card_id", "source_id",
+                                       "time_space", *INTERVAL, "title"))
     if kind == "capabilities":
         del fields["analysis_id"]
         extra = {"engine_version": string(30), "supported_protocol_versions": arr(enum(*VERSIONS), 3, 1),
@@ -381,7 +398,7 @@ def exchange_schema(kind):
     return obj({**fields, **extra}, (*fields, *extra))
 
 
-KINDS = ("analysis_manifest", "capabilities", "evidence_request", "evidence_response", "edit_plan", "render_report")
+KINDS = ("analysis_manifest", "capabilities", "evidence_request", "evidence_response", "edit_plan", "render_report", "event_card")
 
 
 def generate_schemas():
@@ -471,6 +488,9 @@ def capabilities(machine, project=None):
                               "local_sample_spacing_ms_at_least": 250, "exact_native_frames": True,
                               "measurements": ["luma_difference", "black_fraction", "identical_to_previous"],
                               "ocr": False, "embeddings": False},
+            "event_cards": {"command": "event-card", "actions": ["save", "get", "list"], "schema": "event-card",
+                            "requires_analysis": False, "time_space": "SOURCE", "evidence_references": "request_id/item_id",
+                            "uses_revision_check": True, "agent_supplied_annotations": True},
             "local_evidence": {"requires_analysis_id": False, "optional_local_asr": True,
                                "media_requires_allow_media": True},
             "master_normalization": ["off", "two_pass"] if "loudnorm" in filters else [],

@@ -1,6 +1,6 @@
 # Cutonaut Edit Protocol (CEP)
 
-Контракт поставляется в [JSON Schema Draft 2020-12](../cutonaut/schemas/edit-plan.schema.json). `export --protocol VERSION` добавляет компактную схему выбранной версии к данным проекта. Схемы manifest, capabilities, evidence request, evidence response и render report находятся рядом. Каталог `Cutonaut_JSON_Functions.md` описывает целевой формат, фактическое подмножество перечислено в [статусе реализации](../IMPLEMENTATION_STATUS.md) и `capabilities`.
+Контракт поставляется в [JSON Schema Draft 2020-12](../cutonaut/schemas/edit-plan.schema.json). `export --protocol VERSION` добавляет компактную схему выбранной версии к данным проекта. Схемы manifest, capabilities, evidence request, evidence response, event card и render report находятся рядом. Каталог `Cutonaut_JSON_Functions.md` описывает целевой формат, фактическое подмножество перечислено в [статусе реализации](../IMPLEMENTATION_STATUS.md) и `capabilities`.
 
 ## Совместимость после переименования
 
@@ -34,10 +34,12 @@ Cutonaut захватывает системные блокировки снач
 
 В запросе `evidence_request` можно опустить `analysis_id` для исследования зарегистрированного источника до глобального анализа. В этом случае поле также отсутствует в `evidence_response`. Действуют те же SOURCE-координаты и ограничения доступа к медиа. Тип `frame` возвращает первый декодированный кадр внутри полуоткрытого диапазона. Манифесты анализа и edit plan по-прежнему используют `analysis_id`.
 
-Поле `detail` в запросах evidence допускает `"local"` и `"exact"`. Для `"exact"` требуется опустить `analysis_id`; ответ сохраняет выбранную детализацию. Кандидаты в визуальные изменения содержат PTS в SOURCE, тихие интервалы опираются на оконный RMS. Глобальный индекс `overview_file` экспортируется рядом с манифестом и оставляет формат edit plan прежним.
+Поле `detail` в запросах evidence допускает `"local"` и `"exact"`. Обычные запросы с `"exact"` используют источник напрямую. С `analysis_id` точный запрос допускает только элементы `transcript_comparison`, `audio_events`, `visual_metrics` и `adaptive_contact_sheet`. Ответ сохраняет выбранную детализацию. Кандидаты в визуальные изменения содержат PTS в SOURCE, тихие интервалы опираются на оконный RMS. Глобальный индекс `overview_file` экспортируется рядом с манифестом и оставляет формат edit plan прежним.
 
 Adaptive ASR evidence uses `transcript_comparison` with a baseline `analysis_id` and an explicitly selected local alternative model. It publishes both readings in an immutable evidence bundle. All coordinates refer to SOURCE. The [CLI reference](CLI.md#adaptive-asr) describes limits and advisory scores.
 
 `audio_events` measures the requested stream directly. An optional baseline ID adds ASR review cues where available. Rows name their detector and carry a half-open SOURCE interval or a point timestamp. See the [audio-event thresholds](CLI.md#audio-event-evidence).
 
 `visual_metrics` publishes sampled luma data, detector runs and representative SOURCE positions. `adaptive_contact_sheet` uses that evidence to publish selected frames with a timestamped index. See the [visual activity CLI](CLI.md#visual-activity-evidence) for parameters and sampling limits.
+
+The optional `event_card` document has a SOURCE interval, title, references to evidence by request/item ID, agent-authored annotations, and links to other cards with qualitative uncertainty. Evidence results remain in their original bundles. Cards do not change Edit Plan semantics. See [Event cards](CLI.md#event-cards).

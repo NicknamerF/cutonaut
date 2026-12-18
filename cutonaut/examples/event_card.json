@@ -1,0 +1,16 @@
+{
+  "kind": "event_card",
+  "protocol_version": "1.2",
+  "project_id": "p_example",
+  "card_id": "reaction",
+  "source_id": "source_example",
+  "time_space": "SOURCE",
+  "start_ms": 2400,
+  "end_ms": 3100,
+  "title": "Possible response to the reveal",
+  "evidence": [{"request_id": "review_01", "item_id": "reaction_excerpt"}],
+  "annotations": [
+    {"kind": "reaction", "text": "The response may refer to the visual reveal.", "uncertainty": "medium"}
+  ],
+  "links": [{"card_id": "reveal", "relation": "response_to", "uncertainty": "medium"}]
+}

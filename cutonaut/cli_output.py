@@ -26,7 +26,7 @@ def check_result_options(args):
     paging = limit is not None or offset is not None
     if args.full and (fields is not None or collection is not None or paging):
         raise CutonautError("CLI_ARGUMENTS", "--full cannot be combined with selection or pagination")
-    if paging and not collection and args.command != "assets":
+    if paging and not collection and args.command not in {"assets", "event-card"}:
         raise CutonautError("CLI_ARGUMENTS", "Pagination requires --collection")
     if (limit is not None and not 1 <= limit <= MAX_PAGE_SIZE) or (offset is not None and offset < 0):
         raise CutonautError("CLI_ARGUMENTS", f"Use --limit 1..{MAX_PAGE_SIZE} and a nonnegative --offset")
@@ -89,6 +89,15 @@ def compact_result(args, result):
                 "source_count": len(manifest["sources"]), "review_part_count": len(manifest["review_parts"]),
                 "manifest_file": str(root / "analysis_manifest.json"),
                 "capabilities_file": str(root / "capabilities.json"), "schema_file": str(root / "edit-plan.schema.json")}
+    if name == "event-card":
+        from .event_cards import card_summary
+
+        fields = getattr(args, "fields", None)
+        if args.action == "list":
+            items, paging = page(result["items"], args)
+            return {"items": [select(card, fields) if fields else card_summary(card) for card in items],
+                    "page": paging}
+        return select(result, fields) if fields else card_summary(result)
     if name == "evidence":
         response = result["response"]
         return {"package": result["package"], "cache": result["cache"],

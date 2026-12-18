@@ -420,3 +420,73 @@ def test_visual_metrics_and_adaptive_sheet_from_decoded_frames(tmp_path):
         [{**metrics, "start_ms": 751, "end_ms": 1100}], detail="exact"))
     doc = json.loads((Path(exact["package"]) / "luma.json").read_text())
     assert [row["timestamp_ms"] for row in doc["samples"]] == list(range(800, 1100, 50))
+
+
+def test_event_cards_refine_context_with_versioned_public_workflow(tmp_path):
+    project = multistream(tmp_path)
+    items = [
+        {"id": "cue", "type": "audio_events", "source_id": "test", "stream_index": 2,
+         "start_ms": 1000, "end_ms": 2500},
+        {"id": "refused", "type": "frame", "source_id": "test", "start_ms": 1000, "end_ms": 2500},
+    ]
+    evidence_bundle = cli(project, "evidence", local_request(project, tmp_path, "evidence_cards", items))
+    evidence_file = Path(evidence_bundle["package"]) / "cue.json"
+    immutable = file_hash(evidence_file)
+    assert cli(project, "event-card", "list")["items"] == []
+    example = cli(project, "examples", "event-card")
+    assert cli(project, "schema", "event-card")["properties"]["time_space"]["const"] == "SOURCE"
+
+    first = {"kind": "event_card", "protocol_version": "1.2", "project_id": project.id,
+             "card_id": "setup", "source_id": "test", "time_space": "SOURCE",
+             "start_ms": 1000, "end_ms": 1500, "title": "Setup"}
+
+    def document(card):
+        path = tmp_path / "card.json"
+        path.write_text(json.dumps(card), encoding="utf-8")
+        return path
+
+    assert cli(project, "event-card", "save", document(first))["revision"] == 1
+    reveal = {**first, "card_id": "event", "start_ms": 1500, "end_ms": 1900, "title": "Event",
+              "links": [{"card_id": "setup", "relation": "result_of", "uncertainty": "medium"}]}
+    reaction = {**example, **first, "card_id": "reaction", "start_ms": 1900, "end_ms": 2300,
+                "title": "Possible reaction", "evidence": [{"request_id": "evidence_cards", "item_id": "cue"}],
+                "links": [{"card_id": "event", "relation": "response_to", "uncertainty": "high"}]}
+    reaction.pop("ok", None)
+    conclusion = {**first, "card_id": "conclusion", "start_ms": 2300, "end_ms": 3000, "title": "Conclusion",
+                  "links": [{"card_id": "reaction", "relation": "result_of", "uncertainty": "unknown"}]}
+    for card in (reveal, reaction, conclusion):
+        assert cli(project, "event-card", "save", document(card))["revision"] == 1
+    full = cli(project, "event-card", "get", "reaction", "--full")
+    assert full["annotations"][0]["kind"] == "reaction"
+    assert full["evidence"] == reaction["evidence"]
+    assert full["links"][0]["uncertainty"] == "high"
+
+    page = cli(project, "event-card", "list", "--source", "test", "--start-ms", 1500, "--end-ms", 2300,
+               "--limit", 1, "--fields", "card_id,revision")
+    assert page["items"] == [{"card_id": "event", "revision": 1}]
+    next_page = cli(project, "event-card", "list", "--source", "test", "--start-ms", 1500, "--end-ms", 2300,
+                    "--offset", page["page"]["next_offset"])
+    assert [row["card_id"] for row in next_page["items"]] == ["reaction"]
+    assert next_page["items"][0]["evidence_count"] == 1
+    revised = {**reaction, "title": "Reaction for review", "revision": 1}
+    assert cli(project, "event-card", "save", document(revised))["revision"] == 2
+
+    def rejected(card, code, status=2):
+        result = subprocess.run([sys.executable, "-m", "cutonaut", "--project", str(project.root),
+                                 "--json", "event-card", "save", str(document(card))],
+                                capture_output=True, encoding="utf-8")
+        assert result.returncode == status
+        assert json.loads(result.stdout)["errors"][0]["code"] == code
+
+    rejected(revised, "CARD_REVISION_CONFLICT", 4)
+    latest = {**revised, "revision": 2}
+    rejected({**latest, "end_ms": 10001}, "CARD_RANGE")
+    rejected({**latest, "evidence": [{"request_id": "evidence_cards", "item_id": "refused"}]}, "CARD_EVIDENCE")
+    rejected({**latest, "links": [{"card_id": "reaction", "relation": "related_to", "uncertainty": "low"}]},
+             "CARD_LINK")
+    rejected({**latest, "links": [{"card_id": "unknown", "relation": "precedes", "uncertainty": "low"}]},
+             "CARD_NOT_FOUND")
+    assert cli(project, "event-card", "get", "reaction", "--fields", "revision,title") == {
+        "ok": True, "revision": 2, "title": "Reaction for review"}
+    assert file_hash(evidence_file) == immutable
+    assert not list((project.root / "cache" / "analysis" / "manifests").glob("*.json"))
