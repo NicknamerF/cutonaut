@@ -120,6 +120,14 @@ def parser(machine_mode=False):
     export.add_argument("--allow-media", action="store_true", help="include sparse local overview frames")
     request = command("evidence", "Answer a bounded evidence request using local project data.")
     request.add_argument("request", type=Path)
+    request.add_argument("--plan", type=Path, help="edit plan for OUTPUT evidence")
+    cuts = command("review-cuts", "Batch technical warnings around compiled source joins.")
+    cuts.add_argument("plan", type=Path)
+    cuts.add_argument("--offset", dest="cut_offset", type=int, default=0)
+    cuts.add_argument("--count", type=int, default=10)
+    cuts.add_argument("--radius-ms", type=millis, default=1250)
+    cuts.add_argument("--card", action="append", default=[])
+    cuts.add_argument("--allow-media", action="store_true")
     request.add_argument("--refresh", choices=("frames", "local", "asr", "audio", "visual"), action="append", default=[])
     request.add_argument("--model", type=Path, help="local Faster Whisper weights for local transcript items")
     request.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
@@ -350,14 +358,20 @@ def execute(args):
             if name == "export":
                 return export_package(project, args.analysis_id or latest_analysis(project), args.protocol,
                                       allow_media=args.allow_media)
+            from .timeline import compile_plan
             request = read_json(args.request)
+            timeline = compile_plan(project, read_json(args.plan)) if args.plan else None
             return evidence(project, request, args.allow_media, refresh=args.refresh,
                             model=args.model or local_model(), device=args.device, prompt=args.prompt,
                             require_explicit_model=args.model is None, language=args.language,
-                            allow_cpu_fallback=args.allow_cpu_fallback)
+                            allow_cpu_fallback=args.allow_cpu_fallback, timeline=timeline)
         from .timeline import compile_plan
         plan = read_json(args.plan or Path("edit_plan.json"))
         timeline = compile_plan(project, plan)
+        if name == "review-cuts":
+            from .timeline_review import review_cuts
+            return review_cuts(project, timeline, args.cut_offset, args.count, args.radius_ms,
+                               args.card, args.allow_media)
         summary = timeline.document()
         if name == "validate":
             if args.full:

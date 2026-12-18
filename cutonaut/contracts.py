@@ -344,7 +344,9 @@ def exchange_schema(kind):
         variants = [obj({"id": ID, "type": const(key), "source_id": ID, **INTERVAL, **params},
                         ("id", "type", "source_id", *INTERVAL, *required))
                     for key, (params, required) in EVIDENCE.items()]
-        return obj({**fields, "request_id": ID, "detail": enum("local", "exact"),
+        variants.append(obj({"id": ID, "type": const("output_review"), **INTERVAL,
+                             "card_ids": arr(ID, 20)}, ("id", "type", *INTERVAL)))
+        return obj({**fields, "request_id": ID, "detail": enum("local", "exact"), "plan_id": ID,
                     "items": arr(one(*variants), 20, 1)},
                    ("kind", "protocol_version", "project_id", "request_id", "items"))
     if kind == "event_card":
@@ -384,8 +386,12 @@ def exchange_schema(kind):
                     "status": enum("ready", "partial", "refused", "failed"), "files": arr(string(150), 61),
                     "warnings": arr(string(1000), 20), "metadata": ANY_OBJECT},
                    ("id", "source_id", *INTERVAL, "status", "files", "time_space"))
-        extra = {"request_id": ID, "items": arr(item, 20, 1)}
-        return obj({**fields, **extra, "detail": enum("local", "exact")},
+        output_item = obj({"id": ID, **INTERVAL, "time_space": const("OUTPUT"),
+                           "status": enum("ready", "partial", "refused", "failed"),
+                           "files": arr(string(150), 5), "warnings": arr(string(1000), 20),
+                           "metadata": ANY_OBJECT}, ("id", *INTERVAL, "status", "files", "time_space"))
+        extra = {"request_id": ID, "items": arr(one(item, output_item), 20, 1)}
+        return obj({**fields, **extra, "detail": enum("local", "exact"), "plan_id": ID},
                    ("kind", "protocol_version", "project_id", *extra))
     else:
         extra = {"plan_id": ID, "engine_version": string(30), "status": enum("success", "warning", "failed", "cancelled"),
@@ -491,6 +497,11 @@ def capabilities(machine, project=None):
             "event_cards": {"command": "event-card", "actions": ["save", "get", "list"], "schema": "event-card",
                             "requires_analysis": False, "time_space": "SOURCE", "evidence_references": "request_id/item_id",
                             "uses_revision_check": True, "agent_supplied_annotations": True},
+            "output_evidence": {"type": "output_review", "plan_flag": "--plan",
+                                "batch_command": "review-cuts", "max_range_ms": 10000,
+                                "artifacts": ["mapping", "transcript", "frames", "pre_master_mix"],
+                                "frames_and_mix_require_allow_media": True,
+                                "card_coverage": "source_ranges", "advisory_only": True},
             "local_evidence": {"requires_analysis_id": False, "optional_local_asr": True,
                                "media_requires_allow_media": True},
             "master_normalization": ["off", "two_pass"] if "loudnorm" in filters else [],

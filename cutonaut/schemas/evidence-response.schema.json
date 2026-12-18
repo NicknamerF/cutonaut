@@ -29,73 +29,141 @@
     "items": {
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{1,80}$"
-          },
-          "source_id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{1,80}$"
-          },
-          "start_ms": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 14400000,
-            "description": "ms"
-          },
-          "end_ms": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 14400000,
-            "description": "ms"
-          },
-          "time_space": {
-            "const": "SOURCE"
-          },
-          "status": {
-            "enum": [
-              "ready",
-              "partial",
-              "refused",
-              "failed"
-            ]
-          },
-          "files": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 150
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "time_space": {
+                "const": "SOURCE"
+              },
+              "status": {
+                "enum": [
+                  "ready",
+                  "partial",
+                  "refused",
+                  "failed"
+                ]
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 150
+                },
+                "minItems": 0,
+                "maxItems": 61
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "minItems": 0,
+                "maxItems": 20
+              },
+              "metadata": {
+                "type": "object"
+              }
             },
-            "minItems": 0,
-            "maxItems": 61
+            "required": [
+              "id",
+              "source_id",
+              "start_ms",
+              "end_ms",
+              "status",
+              "files",
+              "time_space"
+            ],
+            "additionalProperties": false
           },
-          "warnings": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 1000
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "time_space": {
+                "const": "OUTPUT"
+              },
+              "status": {
+                "enum": [
+                  "ready",
+                  "partial",
+                  "refused",
+                  "failed"
+                ]
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 150
+                },
+                "minItems": 0,
+                "maxItems": 5
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "minItems": 0,
+                "maxItems": 20
+              },
+              "metadata": {
+                "type": "object"
+              }
             },
-            "minItems": 0,
-            "maxItems": 20
-          },
-          "metadata": {
-            "type": "object"
+            "required": [
+              "id",
+              "start_ms",
+              "end_ms",
+              "status",
+              "files",
+              "time_space"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "id",
-          "source_id",
-          "start_ms",
-          "end_ms",
-          "status",
-          "files",
-          "time_space"
-        ],
-        "additionalProperties": false
+        ]
       },
       "minItems": 1,
       "maxItems": 20
@@ -105,6 +173,10 @@
         "local",
         "exact"
       ]
+    },
+    "plan_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
     }
   },
   "required": [

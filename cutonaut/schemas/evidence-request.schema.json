@@ -32,6 +32,10 @@
         "exact"
       ]
     },
+    "plan_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,80}$"
+    },
     "items": {
       "type": "array",
       "items": {
@@ -503,6 +507,46 @@
               "id",
               "type",
               "source_id",
+              "start_ms",
+              "end_ms"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "type": {
+                "const": "output_review"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "card_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,80}$"
+                },
+                "minItems": 0,
+                "maxItems": 20
+              }
+            },
+            "required": [
+              "id",
+              "type",
               "start_ms",
               "end_ms"
             ],

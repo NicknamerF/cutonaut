@@ -98,12 +98,15 @@ def compact_result(args, result):
             return {"items": [select(card, fields) if fields else card_summary(card) for card in items],
                     "page": paging}
         return select(result, fields) if fields else card_summary(result)
-    if name == "evidence":
+    if name == "review-cuts" and "response" not in result:
+        return result
+    if name in {"evidence", "review-cuts"}:
         response = result["response"]
-        return {"package": result["package"], "cache": result["cache"],
+        return {"package": result["package"], "cache": result["cache"], **pick(result, "page"),
                 "response_file": str(Path(result["package"]) / "evidence_response.json"),
-                **pick(response, "project_id", "analysis_id", "request_id", "detail"),
-                "items": [pick(item, "id", "source_id", "start_ms", "end_ms", "status", "files", "warnings")
+                **pick(response, "project_id", "analysis_id", "request_id", "detail", "plan_id"),
+                "items": [{**pick(item, "id", "source_id", "start_ms", "end_ms", "status", "files", "warnings"),
+                           **(pick(item.get("metadata", {}), "warning_counts") if item["time_space"] == "OUTPUT" else {})}
                           for item in response["items"]]}
     if name == "capabilities":
         if args.fields:

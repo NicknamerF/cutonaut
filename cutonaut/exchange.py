@@ -262,13 +262,27 @@ def evidence_item(project, state, item, root, allow_media, cache, asr, exact, re
 
 
 def evidence(project, request, allow_media=False, *, refresh=(), model=None, device="auto",
-             language=None, allow_cpu_fallback=False, prompt=None, require_explicit_model=False):
+             language=None, allow_cpu_fallback=False, prompt=None, require_explicit_model=False, timeline=None):
     cache = Checkpoints(project, refresh)
     validate_doc(request, "evidence_request")
     require(request["project_id"] == project.id, "WRONG_PROJECT", f"Expected project_id {project.id}")
     state = project.analysis(request["analysis_id"]) if "analysis_id" in request else None
     exact = request.get("detail") == "exact"
-    if exact:
+    output = any(item["type"] == "output_review" for item in request["items"])
+    if output:
+        from .timeline_review import OutputEvidence
+
+        require(timeline is not None and request.get("plan_id") == timeline.plan["plan_id"], "EVIDENCE_PLAN",
+                "Pass the edit plan matching request.plan_id")
+        require(state is None or request["analysis_id"] == timeline.plan["analysis_id"], "EVIDENCE_PLAN",
+                "analysis_id must match the plan")
+        require(all(item["type"] == "output_review" for item in request["items"]), "EVIDENCE_PLAN",
+                "Use a dedicated request for OUTPUT evidence")
+        require(all(0 < item["end_ms"] - item["start_ms"] <= MAX_EXACT_MS for item in request["items"])
+                and sum(item["end_ms"] - item["start_ms"] for item in request["items"]) <= MAX_EXACT_BATCH_MS,
+                "EVIDENCE_LIMIT", "OUTPUT evidence covers up to 10 seconds per item and 60 seconds per batch")
+        reviewer = OutputEvidence(project, timeline)
+    elif exact:
         require(state is None or all(item["type"] in DIRECT_EVIDENCE for item in request["items"]),
                 "EVIDENCE_DETAIL", "Exact runs with analysis_id require direct evidence types")
         duration = sum(max(0, item["end_ms"] - item["start_ms"]) for item in request["items"])
@@ -279,7 +293,7 @@ def evidence(project, request, allow_media=False, *, refresh=(), model=None, dev
                        or (state is None and item["type"] not in {"frame", "contact_sheet"}))
         require(duration <= MAX_LOCAL_BATCH_MS, "EVIDENCE_LIMIT", "Local batch covers at most 300 seconds")
     frames = sum(item["max_frames"] for item in request["items"] if item["type"] == "adaptive_contact_sheet")
-    if state is None:
+    if state is None and not output:
         frames += sum(1 if item["type"] == "frame" else len(range(item["start_ms"], item["end_ms"], item["step_ms"]))
                       for item in request["items"] if item["type"] in {"frame", "contact_sheet"})
     require(frames <= MAX_LOCAL_FRAMES, "EVIDENCE_LIMIT",
@@ -308,20 +322,21 @@ def evidence(project, request, allow_media=False, *, refresh=(), model=None, dev
         results, size = [], 0
         for item in request["items"]:
             try:
-                result = evidence_item(project, state, item, stage, allow_media, cache, asr, exact, require_explicit_model)
+                result = (reviewer.item(item, stage, allow_media) if output else
+                          evidence_item(project, state, item, stage, allow_media, cache, asr, exact, require_explicit_model))
                 item_size = sum((stage / file).stat().st_size for file in result["files"])
                 require(size + item_size <= 128 * 1024**2, "EVIDENCE_LIMIT", "Evidence response exceeds 128 MiB")
                 size += item_size
             except CutonautError as error:
-                result = {key: item[key] for key in ("id", "source_id", "start_ms", "end_ms")}
-                result.update(time_space="SOURCE", status="failed" if error.exit_code == 3 else "refused",
+                result = {key: item[key] for key in ("id", "source_id", "start_ms", "end_ms") if key in item}
+                result.update(time_space="OUTPUT" if output else "SOURCE", status="failed" if error.exit_code == 3 else "refused",
                                files=[], warnings=[f"{error.code}: {project.redact(str(error), (stage,))[:850]}"])
             results.append(result)
         known = {name for result in results for name in result["files"]}
         for file in stage.iterdir():
             if file.name not in known:
                 file.unlink()
-        response = {key: request[key] for key in ("protocol_version", "project_id", "analysis_id", "request_id", "detail")
+        response = {key: request[key] for key in ("protocol_version", "project_id", "analysis_id", "request_id", "detail", "plan_id")
                     if key in request}
         response.update(kind="evidence_response", items=results)
         validate_doc(response, "evidence_response")
