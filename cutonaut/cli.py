@@ -169,6 +169,13 @@ def parser(machine_mode=False):
         if name == "preview":
             sub.add_argument("--start-ms", type=millis)
             sub.add_argument("--end-ms", type=millis)
+    preflight = command("audio-preflight", "Measure a draft mix, source fragments and AAC mastering before video.")
+    preflight.add_argument("plan", type=Path)
+    preflight.add_argument("--start-ms", type=millis, default=0)
+    preflight.add_argument("--end-ms", type=millis)
+    preflight.add_argument("--bus", action="append", default=[])
+    preflight.add_argument("--voice-target-lufs", type=float)
+    preflight.add_argument("--allow-media", action="store_true")
     batch = command("preview-batch", "Compare two or more short CEP plan variants.")
     batch.add_argument("plans", nargs="+", type=Path)
     batch.add_argument("--start-ms", type=millis, default=0)
@@ -384,6 +391,16 @@ def execute(args):
         from .timeline import compile_plan
         plan = read_json(args.plan or Path("edit_plan.json"))
         timeline = compile_plan(project, plan)
+        if name == "audio-preflight":
+            from .audio_preflight import audio_preflight
+            result = audio_preflight(project, timeline, start_ms=args.start_ms, end_ms=args.end_ms,
+                                     buses=args.bus, voice_target=args.voice_target_lufs,
+                                     allow_media=args.allow_media)
+            try:
+                maintain_render_cache(project)
+            except OSError as error:
+                notice(f"Render cache maintenance: {error}")
+            return result
         if name == "review-cuts":
             from .timeline_review import review_cuts
             return review_cuts(project, timeline, args.cut_offset, args.count, args.radius_ms,

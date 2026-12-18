@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from . import __version__
-from .audio import loudness, master_filter, mix_audio, pcm_input
+from .audio import measure_master, mix_audio, pcm_input
 from .common import CutonautError, atomic_text, file_hash, notice, publication, timestamp, write_json
 from .media import ffmpeg, hardware, media_input, probe, seconds
 from .timeline import require
@@ -157,49 +157,17 @@ def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=Non
             pcm, audio_cache = mix_audio(tl, project, work, sample_lo, sample_hi, stems)
             phase["mix_s"] = round(time.monotonic() - begin, 3)
             report["cache"] = {**video_cache, **audio_cache}
-            config = tl.plan.get("master_audio", {})
             begin = time.monotonic()
-            pre = loudness(pcm_input(pcm, tl))
-            normal = config.get("normalization", "two_pass") == "two_pass"
-            limiter = config.get("limiter", True)
-            target = config.get("target_lufs", -16)
-            limit = config.get("true_peak_limit_dbtp", -1.5)
-            max_gain = config.get("max_master_gain_db", 6)
-            gain = 0.
-            if normal and pre["lufs"] is not None:
-                gain = min(max_gain, target - pre["lufs"])
-                if pre["true_peak_dbtp"] is not None:
-                    gain = min(gain, limit - pre["true_peak_dbtp"] - .15)
-            output_limit = limit - .15
             report["profile"].update(encoder=codec, ffmpeg=hardware()["ffmpeg"])
-            for attempt in range(3):
-                chain = master_filter(gain, output_limit, tl.sample_rate, limiter)
+
+            def encode(chain):
                 ffmpeg(["-f", "concat", "-safe", "0", "-protocol_whitelist", "file,pipe", "-i", concat,
                         *pcm_input(pcm, tl), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af", chain,
                         "-c:a", "aac", "-b:a", "192k", "-video_track_timescale", str(tl.fps.numerator),
                         "-movflags", "+faststart", partial])
-                actual, video, audio = quality_check(partial, tl, hi-lo)
-                final = loudness(media_input(partial))
-                peak = final["true_peak_dbtp"]
-                if (not normal and not limiter) or peak is None or peak <= limit + .2 or attempt == 2:
-                    break
-                trim = peak - limit + .25
-                if not normal and limiter:
-                    output_limit -= trim
-                else:
-                    gain -= trim
-            if normal and final["lufs"] is not None and abs(final["lufs"] - target) > 1:
-                tl.warn("LOUDNESS_TARGET_NOT_REACHED", f"Measured {final['lufs']:.1f} LUFS; target {target} LUFS")
-            if (normal or limiter) and peak is not None and peak > limit + .2:
-                tl.warn("TRUE_PEAK_TARGET_NOT_REACHED", f"Measured {peak:.2f} dBTP; target at most {limit} dBTP")
-            report["audio_metrics"] = {
-                "status": "silence" if final["true_peak_dbtp"] is None else
-                ("too_short_or_below_gate" if final["lufs"] is None else "measured"),
-                "pre_master_lufs": pre["lufs"], "pre_master_true_peak_dbtp": pre["true_peak_dbtp"],
-                "final_lufs": final["lufs"], "final_true_peak_dbtp": peak, "final_lra_lu": final["lra"],
-                "applied_master_gain_db": round(gain, 3), "target_lufs": target if normal else None,
-                "true_peak_limit_dbtp": limit if normal or limiter else None,
-            }
+
+            report["audio_metrics"] = measure_master(tl, pcm, partial, encode)
+            actual, video, audio = quality_check(partial, tl, hi-lo)
             report["output_duration_ms"] = actual
             report["fingerprint"] = file_hash(partial)
             report["profile"].update(frames=int(video["nb_frames"]), audio_start_seconds=audio.get("start_time"))

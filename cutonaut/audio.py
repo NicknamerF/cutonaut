@@ -79,7 +79,11 @@ def segment_audio(item, segment, tl, path, samples):
         convert.extend([f"asetrate={round(tl.sample_rate * rate)}", f"aresample={tl.sample_rate}"])
     else:
         convert.extend(tempo(rate))
-    chains = [f"[0:{stream}]{','.join(convert)}[a{i}]" for i, stream in enumerate(item.streams)]
+    gains = item.options.get("stream_gains", {})
+    chains = []
+    for i, stream in enumerate(item.streams):
+        adjustment = [f"volume={gains[stream]}dB"] if gains.get(stream) else []
+        chains.append(f"[0:{stream}]{','.join([*convert, *adjustment])}[a{i}]")
     if len(chains) == 1:
         mix = "[a0]"
     else:
@@ -100,9 +104,12 @@ def cached_audio(item, tl, project, work):
     effects = [effect for effect in item.options.get("effects", []) if effect["type"] not in ENVELOPES]
     count = tl.sample(item.end) - tl.sample(item.start)
     nested = sequence_key(item.sequence) if item.sequence else None
-    key = digest([__version__, "audio-dsp-4", item.type, item.entry["fingerprint"] if item.entry else nested,
+    parameters = [__version__, "audio-dsp-4", item.type, item.entry["fingerprint"] if item.entry else nested,
                   item.streams, segments, tl.sample_rate, tl.output["audio_channels"], count, effects,
-                  item.options.get("tail_ms"), item.options.get("frequency_hz"), item.options.get("pitch_mode")])
+                  item.options.get("tail_ms"), item.options.get("frequency_hz"), item.options.get("pitch_mode")]
+    if gains := item.options.get("stream_gains"):
+        parameters.append(sorted(gains.items()))
+    key = digest(parameters)
     cache = project.root / "cache" / "audio" / (key + ".f32")
     cache.parent.mkdir(exist_ok=True)
     if cache.is_file() and cache.stat().st_size == count * tl.output["audio_channels"] * 4:
@@ -215,12 +222,17 @@ def mix_audio(tl, project, work, start_sample, end_sample, stems=()):
     hits = 0
     built = 0
     uses_ducking = any("ducking" in bus for bus in tl.buses.values())
-    preroll = max(0, start_sample - 22 * tl.sample_rate) if uses_ducking else start_sample
+    block_size = tl.sample_rate // (20 if uses_ducking else 4)
+    preroll, mix_end = start_sample, end_sample
+    if uses_ducking:
+        preroll = max(0, start_sample - 22 * tl.sample_rate) // block_size * block_size
+        last = tl.sample(tl.frame_time(tl.frame(tl.duration)))
+        mix_end = max(end_sample, min(last, (end_sample + block_size - 1) // block_size * block_size))
     for track in tl.audio:
         entries = []
         for item in track.items:
             start, end = tl.sample(item.start), tl.sample(item.end)
-            if end <= preroll or start >= end_sample:
+            if end <= preroll or start >= mix_end:
                 continue
             path, hit = cached_audio(item, tl, project, work)
             if path:
@@ -230,13 +242,12 @@ def mix_audio(tl, project, work, start_sample, end_sample, stems=()):
         tracks.append((track, entries))
     pcm = work / "premaster.f32"
     state = {key: 1. for key in tl.buses}
-    block_size = tl.sample_rate // (20 if uses_ducking else 4)
     with ExitStack() as stack:
         output = stack.enter_context(pcm.open("wb"))
         stem_files = [(spec["bus_ids"], stack.enter_context((work / f"stem-{spec['artifact_id']}.f32").open("wb")))
                       for spec in stems]
-        for pos in range(preroll, end_sample, block_size):
-            high = min(end_sample, pos + block_size)
+        for pos in range(preroll, mix_end, block_size):
+            high = min(mix_end, pos + block_size)
             size = high - pos
             buses = {bus: np.zeros((size, channels), dtype=np.float64) for bus in ("master", *tl.buses)}
             time = np.arange(pos, high, dtype=np.float64) * 1000 / tl.sample_rate
@@ -272,9 +283,10 @@ def mix_audio(tl, project, work, start_sample, end_sample, stems=()):
                 buses["master"] += buses[bus]
             if high > start_sample:
                 skip = max(0, start_sample - pos)
-                output.write(buses["master"][skip:].astype("<f4").tobytes())
+                take = min(size, end_sample - pos)
+                output.write(buses["master"][skip:take].astype("<f4").tobytes())
                 for names, file in stem_files:
-                    section = sum(buses[name][skip:] for name in names)
+                    section = sum(buses[name][skip:take] for name in names)
                     file.write(section.astype("<f4").tobytes())
     return pcm, {"audio_hits": hits, "audio_built": built}
 
@@ -300,3 +312,66 @@ def master_filter(gain, limit, sample_rate, limiter):
         chain += (f",aresample=192000,alimiter=limit={amplitude(limit):.9f}:attack=5:release=50:"
                   f"level=0:latency=1,aresample={sample_rate}")
     return chain
+
+
+def measure_master(tl, pcm, output, encode):
+    """Use the same gain, limiter and decoded AAC QC for delivery and audio preflight."""
+    from .timeline import require
+    from .media import hardware
+
+    filters = hardware()["filters"]
+    require("loudnorm" in filters, "FILTER_UNAVAILABLE", "FFmpeg needs loudnorm for true-peak QC")
+    config = tl.plan.get("master_audio", {})
+    normal = config.get("normalization", "two_pass") == "two_pass"
+    limiter = config.get("limiter", True)
+    require(not limiter or "alimiter" in filters, "FILTER_UNAVAILABLE", "FFmpeg needs alimiter for mastering")
+    target = config.get("target_lufs", -16)
+    limit = config.get("true_peak_limit_dbtp", -1.5)
+    max_gain = config.get("max_master_gain_db", 6)
+    strategy = config.get("peak_strategy", "preserve")
+    pre = loudness(pcm_input(pcm, tl))
+    output_limit = limit - .15
+    headroom = output_limit - pre["true_peak_dbtp"] if pre["true_peak_dbtp"] is not None else None
+    requested = target - pre["lufs"] if normal and pre["lufs"] is not None else None
+    reasons = []
+    gain = 0.
+    if requested is not None:
+        gain = min(max_gain, requested)
+        if gain < requested:
+            reasons.append("max_master_gain")
+        if strategy == "preserve" and headroom is not None and headroom < gain:
+            gain = headroom
+            reasons.append("true_peak_headroom")
+        if strategy == "limit" and headroom is not None and gain > headroom:
+            reasons.append("limiter_engaged_estimate")
+    elif normal:
+        reasons.append("integrated_loudness_unavailable")
+    iterations = 0
+    for attempt in range(3):
+        iterations += 1
+        encode(master_filter(gain, output_limit, tl.sample_rate, limiter))
+        final = loudness(media_input(output))
+        peak = final["true_peak_dbtp"]
+        if (not normal and not limiter) or peak is None or peak <= limit + .2 or attempt == 2:
+            break
+        trim = peak - limit + .25
+        if not normal and limiter:
+            output_limit -= trim
+        else:
+            gain -= trim
+        if "decoded_aac_peak_trim" not in reasons:
+            reasons.append("decoded_aac_peak_trim")
+    if normal and final["lufs"] is not None and abs(final["lufs"] - target) > 1:
+        tl.warn("LOUDNESS_TARGET_NOT_REACHED", f"Measured {final['lufs']:.1f} LUFS; target {target} LUFS")
+    if (normal or limiter) and peak is not None and peak > limit + .2:
+        tl.warn("TRUE_PEAK_TARGET_NOT_REACHED", f"Measured {peak:.2f} dBTP; target at most {limit} dBTP")
+    return {
+        "status": "silence" if peak is None else ("too_short_or_below_gate" if final["lufs"] is None else "measured"),
+        "pre_master_lufs": pre["lufs"], "pre_master_true_peak_dbtp": pre["true_peak_dbtp"],
+        "pre_master_lra_lu": pre["lra"], "final_lufs": final["lufs"], "final_true_peak_dbtp": peak,
+        "final_lra_lu": final["lra"], "applied_master_gain_db": round(gain, 3),
+        "target_lufs": target if normal else None, "true_peak_limit_dbtp": limit if normal or limiter else None,
+        "peak_strategy": strategy, "requested_master_gain_db": round(requested, 3) if requested is not None else None,
+        "linear_gain_headroom_db": round(headroom, 3) if headroom is not None else None,
+        "gain_constraints": reasons, "aac_attempts": iterations,
+    }

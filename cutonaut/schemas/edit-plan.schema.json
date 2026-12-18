@@ -6955,6 +6955,12 @@
               "maximum": 12,
               "default": 6,
               "description": "dB"
+            },
+            "peak_strategy": {
+              "enum": [
+                "preserve",
+                "limit"
+              ]
             }
           },
           "required": [],
@@ -7965,6 +7971,32 @@
                 },
                 "minItems": 0,
                 "maxItems": 40
+              },
+              "stream_gains": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "stream_index": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "gain_db": {
+                      "type": "number",
+                      "minimum": -96,
+                      "maximum": 12,
+                      "description": "dB"
+                    }
+                  },
+                  "required": [
+                    "stream_index",
+                    "gain_db"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 8
               }
             },
             "required": [

@@ -67,6 +67,10 @@ def compact_result(args, result):
         return {**pick(result, "kind", "project_id", "analysis_id", "plan_id", "duration_ms", "frames",
                        "samples", "diagnostics", "validation_file", "compiled_file"),
                 "timeline_items": len(result["timeline"])}
+    if name == "audio-preflight":
+        return {**pick(result, "report_file", "plan_id", "start_ms", "end_ms", "audio_metrics",
+                       "warning_counts", "artifacts", "backend"),
+                "source_fragment_count": len(result["source_fragments"]), "bus_count": len(result["buses"])}
     if name == "preview-batch":
         return {**pick(result, "package", "comparison_file", "audio_only", "start_ms", "end_ms"),
                 "variants": [pick(row, "plan_id", "file", "backend", "cache") for row in result["variants"]]}

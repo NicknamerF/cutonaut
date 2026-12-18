@@ -141,3 +141,86 @@ def test_preview_comparison_reuses_cache_and_keeps_plan_experiments_isolated(edi
     assert [path.name for path in saved.parent.glob("*.json")] == ["draft.json"]
     assert file_hash(saved) == revision
     assert [file_hash(path) for path in [source, *files]] == checksums
+
+
+def test_audio_preflight_measures_individual_streams_and_limiter(edit_project, tmp_path):
+    project, _, plan = edit_project
+    source = tmp_path / "dynamic.mkv"
+    ffmpeg(["-f", "lavfi", "-i", "color=red:s=160x90:r=20:d=6",
+            "-f", "lavfi", "-i", r"aevalsrc=(0.10+0.88*between(t\,1.53\,1.535))*sin(2*PI*440*t):s=48000:d=6",
+            "-f", "lavfi", "-i", r"aevalsrc=(0.009+0.031*lt(t\,3))*sin(2*PI*660*t):s=48000:d=6",
+            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-c:a", "pcm_f32le", source])
+    fingerprint = file_hash(source)
+    project.register(source, media_id="dynamic")
+    analysis = cli(project, "analyze", "--source", "dynamic", "--skip-asr", "--stream", 1, "--stream", 2)
+    plan.update(protocol_version="1.2", plan_id="dynamics", analysis_id=analysis["analysis_id"],
+                master_audio={"target_lufs": -18, "true_peak_limit_dbtp": -2, "max_master_gain_db": 12},
+                timeline=[{"clip_id": "dialogue", "source_id": "dynamic", "in_ms": 0, "out_ms": 6000,
+                           "audio_streams": [1, 2],
+                           "stream_gains": [{"stream_index": 1, "gain_db": 6}, {"stream_index": 2, "gain_db": -6}]}])
+    file = tmp_path / "dynamic.json"
+    write_json(file, plan)
+    preserve = cli(project, "audio-preflight", file, "--voice-target-lufs", "-23", "--allow-media")
+    before = preserve["audio_metrics"]
+    assert before["gain_constraints"] == ["true_peak_headroom"]
+    assert before["final_lufs"] < -19
+    assert preserve["source_fragment_count"] == 2
+    report_path = Path(preserve["report_file"])
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    loud, quiet = report["source_fragments"]
+    assert (loud["configured_stream_gain_db"], quiet["configured_stream_gain_db"]) == (6, -6)
+    assert loud["metrics"]["lufs"] - quiet["metrics"]["lufs"] > 5
+    assert loud["metrics"]["true_peak_dbtp"] > quiet["metrics"]["true_peak_dbtp"] + 15
+    assert loud["metrics"]["lra"] is not None
+    assert quiet["suggested_gain_to_voice_target_db"] > loud["suggested_gain_to_voice_target_db"]
+    assert not list((project.root / "cache" / "video").glob("*.mp4"))
+    assert not list((project.root / "plans").glob("*.json"))
+
+    plan["master_audio"]["peak_strategy"] = "limit"
+    write_json(file, plan)
+    limited = cli(project, "audio-preflight", file, "--allow-media")
+    after = limited["audio_metrics"]
+    assert "limiter_engaged_estimate" in after["gain_constraints"]
+    assert abs(after["final_lufs"] + 18) < .6
+    assert after["final_true_peak_dbtp"] <= -1.8
+    assert after["final_lufs"] > before["final_lufs"] + 2
+    output = cli(project, "render", file, "--encoder", "cpu")
+    assert output["report"]["audio_metrics"] == after
+    pcm = tmp_path / "gain-check.f32"
+    ffmpeg(["-i", Path(limited["report_file"]).parent / "master.m4a", "-f", "f32le", pcm])
+    audio = np.fromfile(pcm, dtype="<f4").reshape(-1, 2)
+    bins = np.abs(np.fft.rfft(audio[48000:72000, 0]))
+    assert bins[220] / bins[330] == pytest.approx((.10 / .04) * 10**(12/20), rel=.12)
+    assert file_hash(source) == fingerprint
+
+
+def test_partial_ducking_matches_full_mix_on_sample_grid(edit_project):
+    from cutonaut.audio import mix_audio
+    from cutonaut.timeline import compile_plan
+
+    project, _, plan = edit_project
+    plan.pop("timeline")
+    plan.update(protocol_version="1.2", composition={
+        "duration_ms": 2500, "video_tracks": [{"track_id": "picture", "items": [
+            {"item_id": "scene", "type": "solid", "color": "#000000", "start_ms": 500, "duration_ms": 1500}]}],
+        "audio_tracks": [
+            {"track_id": "lead", "bus_id": "speech", "items": [
+                {"item_id": "voice", "type": "tone", "waveform": "sine", "frequency_hz": 440, "start_ms": 300, "duration_ms": 1900}]},
+            {"track_id": "bed", "bus_id": "music", "items": [
+                {"item_id": "ambient", "type": "tone", "waveform": "sine", "frequency_hz": 660, "start_ms": 0, "duration_ms": 2500}]}],
+        "audio_buses": [{"bus_id": "speech"}, {"bus_id": "music", "ducking": {
+            "trigger_bus_id": "speech", "attenuation_db": -14, "threshold_dbfs": -50,
+            "attack_ms": 20, "release_ms": 250}}]})
+    tl = compile_plan(project, plan)
+    with project.workspace() as first, project.workspace() as second:
+        stems = [{"bus_ids": ["music"], "artifact_id": "music"}]
+        full, _ = mix_audio(tl, project, Path(first), 0, 120000, stems)
+        low, high = 16003, 105407
+        clipped, _ = mix_audio(tl, project, Path(second), low, high, stems)
+        expected = np.fromfile(full, dtype="<f4").reshape(-1, 2)
+        actual = np.fromfile(clipped, dtype="<f4").reshape(-1, 2)
+        np.testing.assert_array_equal(actual, expected[low:high])
+        music = np.fromfile(Path(first) / "stem-music.f32", dtype="<f4").reshape(-1, 2)
+        assert np.std(music[45000:48000]) < .3 * np.std(music[4800:7800])
+        assert np.std(expected[17000:22000] - music[17000:22000]) > .005  # J-cut before video
+        assert np.std(expected[99000:104000] - music[99000:104000]) > .005  # L-cut after video

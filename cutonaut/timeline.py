@@ -395,7 +395,11 @@ def compile_legacy(tl, project, state):
         require(len(set(streams)) == len(streams), "DUPLICATE_STREAM", "Repeated audio stream", path)
         for stream_index in streams:
             stream_of(entry, "audio", stream_index, path)
-        audio.items.append(Item(item_id, "audio", start, duration, {"effects": row.get("audio_effects", [])},
+        stream_gains = {gain["stream_index"]: gain["gain_db"] for gain in row.get("stream_gains", [])}
+        require(len(stream_gains) == len(row.get("stream_gains", [])) and stream_gains.keys() <= set(streams),
+                "STREAM_GAIN", "Set each selected stream gain at most once", path + "/stream_gains")
+        audio.items.append(Item(item_id, "audio", start, duration,
+                                {"effects": row.get("audio_effects", []), "stream_gains": stream_gains},
                                 entry, streams, segments, overlap, curve_in=curve, clip=True))
     tl.duration = cursor
     check_effects(plan.get("overlays", []), cursor, tl, "/overlays", legacy=True, seen=command_ids)
@@ -660,6 +664,11 @@ def compile_plan(project, plan):
     else:
         require("sequences" not in plan, "SEQUENCE_UNUSED", "Sequences require composition format", "/sequences")
         compile_legacy(tl, project, state)
+    master = plan.get("master_audio", {})
+    if master.get("peak_strategy") == "limit":
+        require(master.get("normalization", "two_pass") == "two_pass" and master.get("limiter", True),
+                "MASTER_STRATEGY", "peak_strategy=limit requires two_pass and limiter", "/master_audio")
+        require("alimiter" in hardware()["filters"], "FILTER_UNAVAILABLE", "FFmpeg needs alimiter", "/master_audio")
     count = sum(len(track.items) for track in [*tl.video, *tl.audio])
     require(0 < tl.duration <= MAX_DURATION and count <= 2 * MAX_ITEMS, "PLAN_LIMIT",
             "Output duration or item count exceeds the profile limit")

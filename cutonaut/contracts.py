@@ -270,6 +270,10 @@ def edit_version(version, *, standalone=True):
                   "target_lufs": num(-24, -12, default=-16, unit="LUFS"),
                   "true_peak_limit_dbtp": num(-6, -1, default=-1.5, unit="dBTP"),
                   "max_master_gain_db": num(0, 12, default=6, unit="dB")})
+    if version == "1.2":
+        clip["properties"]["stream_gains"] = arr(obj({"stream_index": INDEX, "gain_db": GAIN},
+                                                     ("stream_index", "gain_db")), 8, 1)
+        master["properties"]["peak_strategy"] = enum("preserve", "limit")
     bed = obj({"clip_id": ID, "asset_id": ID, "in_ms": MS, "out_ms": SPAN, "start_ms": MS,
                "gain_db": num(-60, 12, default=-18), "fade_in_ms": MS, "fade_out_ms": MS, "loop": const(False)},
               ("clip_id", "asset_id", "in_ms", "out_ms", "start_ms"))
@@ -507,6 +511,10 @@ def capabilities(machine, project=None):
                                 "card_coverage": "source_ranges", "advisory_only": True},
             "local_evidence": {"requires_analysis_id": False, "optional_local_asr": True,
                                "media_requires_allow_media": True},
+            "audio_preflight": {"command": "audio-preflight", "audio_only": True, "aac_prediction": True,
+                                "native_source_stream_metrics": ["lufs", "true_peak_dbtp", "lra"],
+                                "per_stream_gain_1.2": "timeline[].stream_gains",
+                                "peak_strategies_1.2": ["preserve", "limit"] if "alimiter" in filters else ["preserve"]},
             "master_normalization": ["off", "two_pass"] if "loudnorm" in filters else [],
             "composition": {"video_items": ["video", "image", "solid", "text"], "audio_items": ["audio", "tone"],
                             "video_effects": [kind for kind in VIDEO_FX if kind in visual_effects],

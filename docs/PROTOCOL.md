@@ -43,3 +43,7 @@ Adaptive ASR evidence uses `transcript_comparison` with a baseline `analysis_id`
 `visual_metrics` publishes sampled luma data, detector runs and representative SOURCE positions. `adaptive_contact_sheet` uses that evidence to publish selected frames with a timestamped index. See the [visual activity CLI](CLI.md#visual-activity-evidence) for parameters and sampling limits.
 
 The optional `event_card` document has a SOURCE interval, title, references to evidence by request/item ID, agent-authored annotations, and links to other cards with qualitative uncertainty. Evidence results remain in their original bundles. Cards do not change Edit Plan semantics. See [Event cards](CLI.md#event-cards).
+
+CEP 1.2 clip timelines support optional `stream_gains` for distinct selected streams, applied before the existing averaged mix. Optional `master_audio.peak_strategy` defaults to `preserve` and accepts `limit` with `two_pass` and the limiter enabled. The selected strategy is verified against decoded AAC.
+
+Клиповый CEP 1.2 поддерживает необязательное `stream_gains` для отдельных выбранных потоков до штатного усреднения. Необязательное `master_audio.peak_strategy` по умолчанию равно `preserve` и допускает `limit` при `two_pass` и включённом лимитере. Выбранный режим проверяется на декодированном AAC.

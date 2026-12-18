@@ -222,3 +222,9 @@ For an arbitrary interval use `cutonaut evidence REQUEST.json --plan PLAN.json -
 ### Compare draft variants
 
 `cutonaut preview-batch A.json B.json --start-ms 1000 --end-ms 6000 --json` publishes aligned review MP4s and a comparison manifest for two to eight CEP plans. Add `--audio-only` for float WAVs without video rendering. Use full variant plans to change edit boundaries, lead-ins, transitions, titles, speed, effects or balance. The comparison uses a common output window and profile with audio before mastering, and reuses compatible video and audio cache entries. Plan files and saved revisions stay intact.
+
+### Audio preflight and dialogue levels
+
+`cutonaut audio-preflight PLAN.json --voice-target-lufs -23 --json` measures each used input stream and fragment, the pre-master mix and decoded AAC. Select an OUTPUT interval with `--start-ms` and `--end-ms`, add `--bus speech` for a declared bus and `--allow-media` to keep the mastered M4A. The report includes LUFS, dBTP, LRA where measurable, large pre-master RMS changes and the reasons that constrain gain. Voice target suggestions are gain offsets for audition.
+
+For CEP 1.2 clip timelines, use `"stream_gains":[{"stream_index":1,"gain_db":-3}]` on a clip to balance streams before averaging. In a composition, select streams on independent audio items with gain, EQ, compression or denoise as requested. Independent audio placement supports J/L cuts, and buses support automation and ducking. The default `master_audio.peak_strategy` is `preserve`. Set `"peak_strategy":"limit"` with two-pass normalization and the limiter enabled to allow more gain before peak limiting. Compare the decoded results before choosing that processing.
