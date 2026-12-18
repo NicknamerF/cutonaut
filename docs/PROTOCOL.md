@@ -39,3 +39,5 @@ Cutonaut захватывает системные блокировки снач
 Adaptive ASR evidence uses `transcript_comparison` with a baseline `analysis_id` and an explicitly selected local alternative model. It publishes both readings in an immutable evidence bundle. All coordinates refer to SOURCE. The [CLI reference](CLI.md#adaptive-asr) describes limits and advisory scores.
 
 `audio_events` measures the requested stream directly. An optional baseline ID adds ASR review cues where available. Rows name their detector and carry a half-open SOURCE interval or a point timestamp. See the [audio-event thresholds](CLI.md#audio-event-evidence).
+
+`visual_metrics` publishes sampled luma data, detector runs and representative SOURCE positions. `adaptive_contact_sheet` uses that evidence to publish selected frames with a timestamped index. See the [visual activity CLI](CLI.md#visual-activity-evidence) for parameters and sampling limits.

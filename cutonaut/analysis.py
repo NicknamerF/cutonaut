@@ -174,7 +174,7 @@ def silence_events(rows, end, stream, threshold=-50, minimum=500, window_ms=250)
 
 
 def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
-            device="auto", language=None, prompt=None, allow_cpu_fallback=False, refresh=()):
+            device="auto", language=None, prompt=None, allow_cpu_fallback=False, refresh=(), visual_review=False):
     if not skip_asr and not model:
         raise CutonautError("ASR_MODEL_REQUIRED", "Use --model to select local weights or --skip-asr", exit_code=3)
     if skip_asr and model:
@@ -242,6 +242,10 @@ def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
                         index = video["stream_index"]
                         part["visual"], _ = cache.json("visual", ["scenes-4fps-035-v1", *scope, index],
                                                        lambda: scenes(entry, index, start, end))
+                        if visual_review:
+                            from .visual_review import visual_samples
+
+                            part["visual_samples"], _ = visual_samples(cache, entry, index, start, end)
                     for stream in entry["audio_streams"]:
                         part["audio"][str(stream)], _ = cache.json(
                             "audio", ["mono-16k-250ms-v1", *scope, stream],
@@ -290,6 +294,9 @@ def analyze(project, *, sources=None, streams=None, model=None, skip_asr=False,
                 "scene_changes": feature("ready" if has_video else "unavailable", method="ffmpeg_scene_4fps",
                                          coverage=video_coverage),
                 "speakers": feature("not_run"), "sound_events": feature("not_run")}
+    if visual_review:
+        features["visual_review"] = feature("ready" if has_video else "unavailable",
+                                            method="sampled_luma96x54_v1", coverage=video_coverage)
     key = digest([project.id, chunks, features])[:20]
     revision = {"analysis_id": f"a_{key}", "sources": selected, "chunks": chunks, "features": features,
                 "fingerprints": {entry["id"]: entry["fingerprint"] for entry in entries},

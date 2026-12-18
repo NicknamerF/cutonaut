@@ -18,9 +18,10 @@ from .media import ffmpeg, hardware, media_input, seconds
 from .project import stream_of
 from .timeline import require
 from .transcript_review import compare, review_flags, reviewed
+from .visual_review import representative_samples, visual_samples, visual_spans
 
 
-DIRECT_EVIDENCE = {"transcript_comparison", "audio_events"}
+DIRECT_EVIDENCE = {"transcript_comparison", "audio_events", "visual_metrics", "adaptive_contact_sheet"}
 
 
 def export_package(project, analysis_id, version, *, allow_media=False):
@@ -118,6 +119,23 @@ def evidence_item(project, state, item, root, allow_media, cache, asr, exact, re
         require(end - start <= MAX_LOCAL_MS, "EVIDENCE_LIMIT", "Local intervals cover at most 60 seconds")
     if kind == "contact_sheet" and not exact:
         require(item["step_ms"] >= 500, "EVIDENCE_LIMIT", "Use exact detail for frame steps below 500 ms")
+    if kind in {"visual_metrics", "adaptive_contact_sheet"}:
+        if kind == "adaptive_contact_sheet" and not allow_media:
+            return {**result, "status": "refused", "warnings": ["Local media extraction requires --allow-media"]}
+        index = stream_of(entry, "video", item.get("video_stream_index"))["stream_index"]
+        _, samples = visual_samples(cache, entry, index, start, end, exact)
+        require(samples, "EVIDENCE_EMPTY", "No decoded frame in the requested interval")
+        representatives = representative_samples(samples, start, end,
+                                                 item.get("max_frames", item.get("representatives", 8)))
+        metadata = {"video_stream_index": index, "sample_count": len(samples),
+                    "sampling": "native_frames" if exact else "selected_at_least_250ms_apart"}
+        if kind == "adaptive_contact_sheet":
+            files, sheet_meta = frame_artifacts(cache, entry, item, root, f"{key}.jpg", representatives)
+            return {**result, "files": files, "metadata": {**metadata, **sheet_meta}}
+        filename = f"{key}.json"
+        write_json(root / filename, {"samples": samples, "events": sorted(
+            visual_spans(samples, index), key=lambda row: row["start_ms"]), "representatives": representatives})
+        return {**result, "files": [filename], "metadata": metadata}
     if kind == "audio_events":
         stream_of(entry, "audio", stream)
         window = EXACT_AUDIO_WINDOW_MS if exact else 250
@@ -260,9 +278,11 @@ def evidence(project, request, allow_media=False, *, refresh=(), model=None, dev
                        if item["type"] in DIRECT_EVIDENCE
                        or (state is None and item["type"] not in {"frame", "contact_sheet"}))
         require(duration <= MAX_LOCAL_BATCH_MS, "EVIDENCE_LIMIT", "Local batch covers at most 300 seconds")
-    frames = sum(1 if item["type"] == "frame" else len(range(item["start_ms"], item["end_ms"], item["step_ms"]))
-                 for item in request["items"] if item["type"] in {"frame", "contact_sheet"})
-    require(state is not None or frames <= MAX_LOCAL_FRAMES, "EVIDENCE_LIMIT",
+    frames = sum(item["max_frames"] for item in request["items"] if item["type"] == "adaptive_contact_sheet")
+    if state is None:
+        frames += sum(1 if item["type"] == "frame" else len(range(item["start_ms"], item["end_ms"], item["step_ms"]))
+                      for item in request["items"] if item["type"] in {"frame", "contact_sheet"})
+    require(frames <= MAX_LOCAL_FRAMES, "EVIDENCE_LIMIT",
             "Local batch cannot contain more than 120 requested frames")
     request_id = identifier(request["request_id"])
     ids = [identifier(item["id"]).casefold() for item in request["items"]]

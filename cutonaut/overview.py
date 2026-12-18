@@ -1,15 +1,17 @@
 """Compact global navigation derived from an analysis revision."""
 from collections import Counter
+from fractions import Fraction
 from pathlib import Path
 import tempfile
 
-from .analysis import rows_for
+from .analysis import read_checkpoint, rows_for
 from .analysis_cache import Checkpoints
 from .common import CutonautError, write_json
 from .audio_review import level_change
 from .local_evidence import frame_artifacts
 
 from .transcript_review import review_flags
+from .visual_review import CHANGE_THRESHOLD
 
 
 OVERVIEW_BINS = 24
@@ -56,8 +58,40 @@ def overview(project, state, sources, parts, root, allow_media):
                 bucket["flagged_transcript_segments"] += bool(review_flags(row))
             for bucket, metrics in zip(bins, stats):
                 bucket["audio"][str(stream)] = metrics
+        visual_refs = [part["visual_samples"] for part in state["chunks"].get(source_id, [])
+                       if part.get("visual_samples")]
+        representatives = []
+        if visual_refs:
+            summaries = [{"samples": 0, "black_samples": 0, "identical_pairs": 0, "active_pairs": 0,
+                          "peak_luma_difference": None} for _ in bins]
+            tiles = [None] * OVERVIEW_FRAMES
+            for ref in visual_refs:
+                for row in read_checkpoint(cache.root, ref):
+                    stamp = row["timestamp_ms"]
+                    summary = summaries[stamp // step]
+                    difference = row["luma_difference"]
+                    summary["samples"] += 1
+                    summary["black_samples"] += row["black_fraction"] >= .98
+                    summary["identical_pairs"] += row["identical_to_previous"] is True
+                    summary["active_pairs"] += (difference or 0) >= CHANGE_THRESHOLD
+                    if difference is not None:
+                        summary["peak_luma_difference"] = max(summary["peak_luma_difference"] or 0, difference)
+                    tile = stamp * OVERVIEW_FRAMES // duration
+                    mid = Fraction((2 * tile + 1) * duration, 2 * OVERVIEW_FRAMES)
+                    # Prefer observable changes. Otherwise choose a sample near the tile midpoint.
+                    rank = (difference if (difference or 0) >= CHANGE_THRESHOLD else 0, -abs(stamp - mid))
+                    if tiles[tile] is None or rank > tiles[tile][0]:
+                        tiles[tile] = rank, row
+            for bucket, metrics in zip(bins, summaries):
+                bucket["visual"] = metrics
+            representatives = [
+                {**row, "requested_source_ms": int(Fraction(row["source_time_ms"])),
+                 "reason": "luma_change" if rank[0] else "interval_coverage"}
+                for rank, row in (tile for tile in tiles if tile is not None)]
         record = {"source_id": source_id, "duration_ms": duration, "intervals": bins,
                   "review_part_count": part_counts[source_id]}
+        if visual_refs:
+            record["representatives"] = representatives
         if allow_media and source["video"]:
             item = {"id": "overview", "type": "contact_sheet", "start_ms": 0, "end_ms": duration,
                     "step_ms": (duration + OVERVIEW_FRAMES - 1) // OVERVIEW_FRAMES}
@@ -65,7 +99,8 @@ def overview(project, state, sources, parts, root, allow_media):
             folder.mkdir(parents=True, exist_ok=True)
             try:
                 with tempfile.TemporaryDirectory(prefix="overview-", dir=folder) as work:
-                    files, _ = frame_artifacts(cache, entry, item, Path(work), "overview.jpg")
+                    files, _ = frame_artifacts(cache, entry, item, Path(work), "overview.jpg",
+                                               representatives or None)
                     for file in files:
                         (Path(work) / file).replace(folder / file)
                 record["frames"] = [f"overview-media/{source_id}/{file}" for file in files]

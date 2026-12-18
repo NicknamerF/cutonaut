@@ -104,6 +104,7 @@ def parser(machine_mode=False):
     task.add_argument("--language", help="language code, e.g. ru; autodetection by default")
     task.add_argument("--prompt", help="local vocabulary hint passed to ASR")
     task.add_argument("--refresh", choices=("visual", "audio", "asr"), action="append", default=[])
+    task.add_argument("--visual-review", action="store_true", help="measure source luma activity during global analysis")
     task.add_argument("--skip-asr", action="store_true", help="measure audio and scenes without ASR")
     task.add_argument("--require-asr", action="store_true", help="fail if a local ASR engine and model cannot be used")
     survey = command("survey-audio", "Sample every audio stream of a registered source.")
@@ -118,7 +119,7 @@ def parser(machine_mode=False):
     export.add_argument("--allow-media", action="store_true", help="include sparse local overview frames")
     request = command("evidence", "Answer a bounded evidence request using local project data.")
     request.add_argument("request", type=Path)
-    request.add_argument("--refresh", choices=("frames", "local", "asr", "audio"), action="append", default=[])
+    request.add_argument("--refresh", choices=("frames", "local", "asr", "audio", "visual"), action="append", default=[])
     request.add_argument("--model", type=Path, help="local Faster Whisper weights for local transcript items")
     request.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     request.add_argument("--language")
@@ -314,7 +315,7 @@ def execute(args):
                     notice("Local Faster Whisper or weights unavailable. Running audio/scene analysis without transcription.")
             result = analyze(project, sources=args.source or ids or None, streams=args.stream, model=model,
                              skip_asr=skip, device=args.device, language=args.language, prompt=args.prompt,
-                             allow_cpu_fallback=args.allow_cpu_fallback, refresh=args.refresh)
+                             allow_cpu_fallback=args.allow_cpu_fallback, refresh=args.refresh, visual_review=args.visual_review)
             if not args.full:
                 manifest = project.root / "cache" / "analysis" / "manifests" / (result["analysis_id"] + ".json")
                 result.update(project_id=project.id, manifest_file=str(manifest))

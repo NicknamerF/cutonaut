@@ -204,3 +204,7 @@ Run `cutonaut analyze --source SOURCE --stream 2 --model TINY_DIR --device cpu -
 ### Review audio events
 
 Request `audio_events` with an audio `stream_index` via `cutonaut evidence request.json --json`. It locates quiet spans, abrupt RMS changes, near-full-scale samples and sustained shifts in spectral balance. Exact detail uses 20 ms level windows. An optional baseline `analysis_id` supplies ASR review flags. Global overview bins summarize level changes and near-full-scale windows from the existing analysis. These cues describe the selected mono mix. Laughter, shouts, interruptions, overlapping speech, speaker identity, background sources and emotions require separate assessment. No diarization weights are needed. See [Evidence CLI](docs/CLI.md).
+
+### Review visual activity
+
+Add `--visual-review` to `cutonaut analyze` for per-bin activity and representative frames in the exported overview. Request `visual_metrics` for adjacent-frame luma differences, black sampling runs, static and repeated samples, and representative SOURCE times. Use `adaptive_contact_sheet` with `max_frames` and `cutonaut evidence request.json --allow-media --json` for a timestamp-labeled sheet with denser coverage near strong changes. Exact detail measures native decoded frames in a short range. Lighting, cuts and camera movement can all change luma. OCR and visual embeddings are optional candidates outside this implementation. See [Evidence CLI](docs/CLI.md).

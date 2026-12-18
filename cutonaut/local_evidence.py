@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from .analysis import (Transcriber, audio_windows, decode_audio, model_key,
                        bind_transcript, transcript_rows)
@@ -54,33 +54,40 @@ def frame_at(cache, entry, stream, start, end, target, width=640, height=360):
             "decoded_source_time_ms": str(stamp)}
 
 
-def frame_artifacts(cache, entry, item, root, filename):
+def frame_artifacts(cache, entry, item, root, filename, samples=None):
     start, end = item["start_ms"], item["end_ms"]
-    video = stream_of(entry, "video")["stream_index"]
+    video = stream_of(entry, "video", item.get("video_stream_index"))["stream_index"]
     if item["type"] == "frame":
         row = frame_at(cache, entry, video, start, end, root / filename)
         return [filename], {"frame": row, "video_stream_index": video}
-    stamps = range(start, end, item["step_ms"])
+    stamps = range(start, end, item["step_ms"]) if samples is None else samples
     if len(stamps) > 60:
         raise CutonautError("EVIDENCE_LIMIT", "Contact sheet cannot contain more than 60 frames")
     cols = min(5, len(stamps))
-    sheet = Image.new("RGB", (200 * cols, 130 * ((len(stamps) + cols - 1) // cols)))
+    cell_height = 152 if samples is not None else 130
+    sheet = Image.new("RGB", (200 * cols, cell_height * ((len(stamps) + cols - 1) // cols)))
+    draw = ImageDraw.Draw(sheet)
     cells = []
     with tempfile.TemporaryDirectory(prefix="sheet-", dir=root.parent) as work:
         thumb = Path(work) / "cell.jpg"
-        for cell, stamp in enumerate(stamps):
+        for cell, sample in enumerate(stamps):
+            selection = sample if samples is not None else {"requested_source_ms": sample}
+            stamp = selection["requested_source_ms"]
             try:
                 row = frame_at(cache, entry, video, stamp, end, thumb, width=200, height=130)
             except CutonautError as error:
                 if error.code != "EVIDENCE_EMPTY":
                     raise
-                cells.append({"cell": cell, "requested_source_ms": stamp, "decoded_source_ms": None})
+                cells.append({"cell": cell, **selection, "decoded_source_ms": None})
                 continue
             with Image.open(thumb) as image:
                 x = 200 * (cell % cols) + (200 - image.width) // 2
-                y = 130 * (cell // cols) + (130 - image.height) // 2
+                y = cell_height * (cell // cols) + (130 - image.height) // 2
                 sheet.paste(image, (x, y))
-            cells.append({"cell": cell, **row})
+            if samples is not None:
+                draw.text((200 * (cell % cols) + 5, cell_height * (cell // cols) + 132),
+                          f"{row['decoded_source_ms']} ms | {selection['reason'].replace('_', ' ')}", fill="white")
+            cells.append({"cell": cell, **selection, **row})
     if not any(row["decoded_source_ms"] is not None for row in cells):
         raise CutonautError("EVIDENCE_EMPTY", "No decoded frame in the requested interval")
     sheet.save(root / filename, quality=88)

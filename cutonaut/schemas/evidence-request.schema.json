@@ -253,6 +253,99 @@
                 "pattern": "^[A-Za-z0-9_-]{1,80}$"
               },
               "type": {
+                "const": "visual_metrics"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "video_stream_index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "representatives": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 24
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "source_id",
+              "start_ms",
+              "end_ms"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "type": {
+                "const": "adaptive_contact_sheet"
+              },
+              "source_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "start_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "end_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14400000,
+                "description": "ms"
+              },
+              "video_stream_index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "max_frames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 24
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "source_id",
+              "start_ms",
+              "end_ms",
+              "max_frames"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,80}$"
+              },
+              "type": {
                 "const": "frame"
               },
               "source_id": {

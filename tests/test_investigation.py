@@ -369,3 +369,54 @@ def test_audio_event_review_uses_decoded_signal_and_cache(tmp_path):
     metadata = json.loads(Path(exact["response_file"]).read_text())["items"][0]["metadata"]
     assert metadata["window_ms"] == 20 and metadata["minimum_quiet_ms"] == 80
     assert not metadata["baseline_asr_used"]
+
+
+def test_visual_metrics_and_adaptive_sheet_from_decoded_frames(tmp_path):
+    source = tmp_path / "activity.mkv"
+    ffmpeg(["-f", "lavfi", "-i", "color=black:s=160x90:r=20:d=1",
+            "-f", "lavfi", "-i", "color=white:s=160x90:r=20:d=1",
+            "-f", "lavfi", "-i", "testsrc2=s=160x90:r=20:d=2",
+            "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+            "-map", "[v]", "-c:v", "ffv1", source])
+    project = Project.init(tmp_path / "project")
+    project.register(source, media_id="test")
+    baseline = cli(project, "analyze", "--skip-asr", "--visual-review")
+    assert baseline["cache"]["visual"] == {"hits": 0, "misses": 2}
+    assert cli(project, "analyze", "--skip-asr", "--visual-review")["cache"]["visual"]["hits"] == 2
+    exported = cli(project, "export", baseline["analysis_id"], "--allow-media")
+    overview = json.loads(Path(exported["overview_file"]).read_text())
+    record = overview["sources"][0]
+    assert sum(row["visual"]["black_samples"] for row in record["intervals"]) == 4
+    assert sum(row["visual"]["active_pairs"] for row in record["intervals"]) >= 2
+    assert len(record["representatives"]) <= 12
+    assert any(row["timestamp_ms"] == 1000 for row in record["representatives"])
+
+    metrics = {"source_id": "test", "type": "visual_metrics", "id": "luma",
+               "video_stream_index": 0, "start_ms": 0, "end_ms": 4000, "representatives": 8}
+    sheet = {key: value for key, value in metrics.items() if key != "representatives"}
+    sheet.update(type="adaptive_contact_sheet", id="sheet", max_frames=8)
+    request = local_request(project, tmp_path, "adaptive_frames", [metrics, sheet])
+    out = cli(project, "evidence", request, "--allow-media")
+    assert out["cache"]["visual"] == {"hits": 2, "misses": 0}
+    package = Path(out["package"])
+    doc = json.loads((package / "luma.json").read_text())
+    assert len(doc["samples"]) == 16
+    assert {row["type"] for row in doc["events"]} == {
+        "black_sample_run", "repeated_sample_run", "static_sample_run"}
+    assert doc["samples"][4]["luma_difference"] > .8
+    assert any(row["luma_difference"] > .005 for row in doc["samples"][9:])
+    cells = json.loads((package / "sheet-index.json").read_text())
+    assert any(row["decoded_source_ms"] == 1000 and row["reason"] == "luma_change" for row in cells)
+    with Image.open(package / "sheet.jpg") as image:
+        assert image.size == (1000, 304)
+        for row in cells:
+            x, y = row["cell"] % 5 * 200, row["cell"] // 5 * 152
+            value = np.asarray(image.crop((x + 20, y + 20, x + 180, y + 100))).mean()
+            if row["decoded_source_ms"] < 1000:
+                assert value < 5
+            elif row["decoded_source_ms"] < 2000:
+                assert value > 245
+    exact = cli(project, "evidence", local_request(project, tmp_path, "luma_exact",
+        [{**metrics, "start_ms": 751, "end_ms": 1100}], detail="exact"))
+    doc = json.loads((Path(exact["package"]) / "luma.json").read_text())
+    assert [row["timestamp_ms"] for row in doc["samples"]] == list(range(800, 1100, 50))
