@@ -42,3 +42,31 @@ def test_cli_catalog_scope_and_filter_readiness(monkeypatch, capsys):
     assert "blur" in capabilities({"filters": ["gblur"]})["features"]["composition"]["video_effects"]
     assert main(["catalog", "delivery", "delivery.stills", "--protocol", "1.1", "--json"]) != 0
     assert json.loads(capsys.readouterr().out)["errors"][0]["code"] == "CATALOG_VERSION"
+
+@pytest.mark.parametrize("operation", ("exposure", "lut3d"))
+def test_grade_filter_requirements_agree_across_schema_catalog_and_compiler(operation, monkeypatch):
+    from cutonaut.timeline import check_effects
+
+    filters = []
+    machine = {"filters": filters}
+    monkeypatch.setattr("cutonaut.timeline.hardware", lambda: machine)
+    row = catalog("1.2", "picture", f"visual.{operation}", include_schema=True, include_example=True, filters=filters)
+    Draft202012Validator(row["schema"]).validate(row["example"])
+    assert row["missing_ffmpeg_filters"] == [operation]
+    composition = capabilities(machine)["features"]["composition"]
+    assert operation not in composition["color_effects_1.2"]
+    assert operation not in composition["effect_masks"]
+    with pytest.raises(CutonautError, match=f"FFmpeg needs {operation}"):
+        check_effects([row["example"]], 1000, None, "/effects")
+    filters.append(operation)
+    check_effects([row["example"]], 1000, None, "/effects")
+    assert operation in capabilities(machine)["features"]["composition"]["color_effects_1.2"]
+
+
+def test_peak_limit_reports_both_required_filters():
+    filters = ["alimiter"]
+    row = catalog("1.2", "sound", "audio.peak-limit", filters=filters)
+    assert row["missing_ffmpeg_filters"] == ["loudnorm"]
+    assert capabilities({"filters": filters})["features"]["audio_preflight"]["peak_strategies_1.2"] == ["preserve"]
+    filters.append("loudnorm")
+    assert "limit" in capabilities({"filters": filters})["features"]["audio_preflight"]["peak_strategies_1.2"]

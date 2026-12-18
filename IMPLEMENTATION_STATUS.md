@@ -225,3 +225,11 @@ Windows 10, i5-10600KF, RTX 4060, FFmpeg 7.1, Faster Whisper tiny, локаль�
 - Сравнение CLI проверено для CPU на `fed1730` и новой реализации при одинаковых условиях. Первый рендер занял 1,815 и 1,804 с, повторный — 1,608 и 1,514 с. Медианы двух прогонов относятся к этой фикстуре и машине.
 
 `python -m pytest -q -rs` с локальными Piper/Denis, Faster Whisper tiny и синтетической речью SAPI: 64 passed, 2 subtests passed (196.31 s). Пропусков нет. Pytest предупредил о записи в существующий кеш.
+
+### Follow-up to #18 / Дополнительная проверка №18
+
+The catalog, capabilities and validator agree on the installed FFmpeg requirements for exposure, Cube LUTs and peak limiting. Three checks simulate missing filters. The CEP 1.0–1.2 schema generation produced identical schemas.
+
+Каталог, capabilities и валидатор согласованы по требованиям FFmpeg для экспозиции, Cube LUT и ограничения пиков. Три проверки моделируют отсутствие фильтров. Сгенерированные схемы CEP 1.0–1.2 совпали с предыдущими.
+
+`python -m pytest -q -rs` с локальными Piper/Denis, Faster Whisper tiny и синтетической речью SAPI: 67 passed, 2 subtests passed (196.50 s). Пропусков нет. Pytest предупредил о записи в существующий кеш. Wheel собран на закреплённом setuptools 80.9.0, метаданные подтверждают AGPL-3.0-only и опциональность Piper. Просмотр архива подтвердил наличие 10 разделов руководства и отсутствие WAV и весов, установленный wheel прошёл проверки `guide topics`, `catalog … --check` и `benchmark --help`.

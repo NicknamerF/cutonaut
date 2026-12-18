@@ -105,7 +105,9 @@ VIDEO_FX = {"color": ({**COLOR, "gamma": num(.5, 2, default=1)}, ()),
 DIRECTIONAL = {"angle_deg": num(-360, 360), "length_rel": num(0, .2)}
 POST_FX = {"blur", "directional_blur"}
 VISUAL_FILTERS = {"blur": ("gblur",), "directional_blur": ("geq",),
+                  "exposure": ("exposure",), "lut3d": ("lut3d",),
                   "blend_modes": ("maskedmerge", "alphamerge", "blend")}
+PEAK_LIMIT_FILTERS = ("alimiter", "loudnorm")
 MASK_PARAMS = {**CROP, "feather_rel": num(0, .2, default=0)}
 MASK = obj({"mask_id": ID, "type": enum("rect", "ellipse"), "space": enum("element", "canvas"),
             "invert": BOOL, **MASK_PARAMS}, ("mask_id", "type", "space", *CROP))
@@ -527,7 +529,8 @@ def capabilities(machine, project=None):
             "audio_preflight": {"command": "audio-preflight", "audio_only": True, "aac_prediction": True,
                                 "native_source_stream_metrics": ["lufs", "true_peak_dbtp", "lra"],
                                 "per_stream_gain_1.2": "timeline[].stream_gains",
-                                "peak_strategies_1.2": ["preserve", "limit"] if "alimiter" in filters else ["preserve"]},
+                                "peak_strategies_1.2": ["preserve", "limit"] if filters.issuperset(PEAK_LIMIT_FILTERS)
+                                else ["preserve"]},
             "master_normalization": ["off", "two_pass"] if "loudnorm" in filters else [],
             "composition": {"video_items": ["video", "image", "solid", "text"], "audio_items": ["audio", "tone"],
                             "video_effects": [kind for kind in VIDEO_FX if kind in visual_effects],
@@ -542,13 +545,14 @@ def capabilities(machine, project=None):
                             "retime_video": ["rate", "hold", "ramp"], "retime_audio": ["rate"],
                             "masks": ["rect", "ellipse"], "mask_spaces": ["element", "canvas"],
                             "mask_feather_rel": MASK_PARAMS["feather_rel"],
-                            "effect_masks": {**dict.fromkeys(GRADE_FX, "element"), **dict.fromkeys(sorted(POST_FX), "canvas")},
+                            "effect_masks": {kind: "canvas" if kind in POST_FX else "element"
+                                             for kind in visual_effects if kind in (*GRADE_FX, *POST_FX)},
                             "video_track_transitions": list(TRANSITIONS), "transition_directions": list(DIRECTIONS),
                             "blend_modes": list(BLEND_MODES if filters.issuperset(VISUAL_FILTERS["blend_modes"]) else ("normal",)),
                             "text": ["spans", "highlights", "reveal_fraction", "counter_1.2"], "ducking": True,
                             "delivery_1.2": ["chapters", "subtitles", "stills", "stems"], "tail_1.2": True,
                             "video_items_1.2": ["adjustment", "sequence_video"], "audio_items_1.2": ["sequence_audio"],
-                            "color_effects_1.2": list(GRADE_FX),
+                            "color_effects_1.2": [kind for kind in GRADE_FX if kind in visual_effects],
                             "spatial_effects_1.2": [kind for kind in ("corner_pin", "directional_blur")
                                                     if kind in visual_effects],
                             "visual_profile": {

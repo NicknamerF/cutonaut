@@ -1,7 +1,8 @@
 """On-demand reference backed by the installed edit-plan schema."""
 from . import __version__
 from .common import CutonautError
-from .contracts import AUDIO_FX, BASIC_VIDEO, LEGACY_AUDIO, TRANSITIONS, VIDEO_12, VERSIONS, VISUAL_FILTERS, schema_for
+from .contracts import (AUDIO_FX, BASIC_VIDEO, LEGACY_AUDIO, PEAK_LIMIT_FILTERS, TRANSITIONS,
+                        VIDEO_12, VERSIONS, VISUAL_FILTERS, schema_for)
 
 LAYERS = "composition/video_tracks/[]"
 SOUND = "composition/audio_tracks/[]"
@@ -106,7 +107,7 @@ GROUPS = {
         **dict(transition_rows()),
         "layer.adjustment": (f"{LAYERS}/items/[]/@adjustment", "Grade the lower composite on an opaque canvas.",
                              {**MEDIA, "type": "adjustment", "effects": [
-                                 {"type": "exposure", "effect_id": "grade", "params": {"ev": .3}}]}, ()),
+                                 {"type": "color", "effect_id": "grade", "params": {"saturation": .8}}]}, ()),
         "layer.mask": (f"{LAYERS}/items/[]/@image/masks/[]", "Cut a shaped window in the layer.",
                        {"mask_id": "window", "type": "ellipse", "space": "element", "x": .1, "y": .1, "w": .8, "h": .8}, ()),
         "layer.blend": (f"{LAYERS}/items/[]/@image/blend_mode", "Choose how an upper layer blends with the backdrop.",
@@ -154,7 +155,7 @@ GROUPS = {
         "audio.ducking": ("composition/audio_buses/[]/ducking", "Attenuate a bus while another bus exceeds a threshold.",
                           {"trigger_bus_id": "dialogue", "threshold_dbfs": -28, "attenuation_db": -9,
                            "attack_ms": 50, "release_ms": 350}, ()),
-        "audio.peak-limit": ("master_audio/peak_strategy", "Use true-peak limiting with normalization two_pass and limiter enabled.", "limit", ("alimiter", "loudnorm")),
+        "audio.peak-limit": ("master_audio/peak_strategy", "Use true-peak limiting with normalization two_pass and limiter enabled.", "limit", PEAK_LIMIT_FILTERS),
     },
     "sequence": {
         "sequence.canvas": ("sequences/[]/canvas", "Choose a canvas for a reusable scene on the root frame and sample grids.",

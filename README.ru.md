@@ -120,7 +120,7 @@ py -3.11 -m cutonaut skill --install "$HOME/.agents/skills"
 
 ## Протокол монтажа JSON
 
-Вызовите `cutonaut catalog`, затем `cutonaut catalog picture --protocol 1.2`. Запросите одну операцию через `cutonaut catalog picture visual.blur --schema --example --check --json`. Версия фильтрует поставляемую схему CEP. `--check` сообщает об отсутствующих локальных фильтрах FFmpeg. Вставьте `example` в полное описание плана по адресу `location`, подставьте зарегистрированные ID и провалидируйте план.
+Вызовите `cutonaut catalog`, затем `cutonaut catalog picture --protocol 1.2`. Запросите одну операцию через `cutonaut catalog picture visual.blur --schema --example --check --json`. Версия фильтрует поставляемую схему CEP. `--check` сообщает об отсутствующих локальных фильтрах FFmpeg. Вставьте `example` в полное описание плана по адресу `location`, подставьте зарегистрированные ID и провалидируйте план. Экспозиция, Cube LUT и ограничение пиков требуют соответствующих фильтров FFmpeg.
 
 Cutonaut Edit Protocol (CEP) определяет манифесты анализа, capabilities, монтажные планы, запросы и ответы для выборочной проверки, а также отчёты рендера. Движок компилирует CEP 1.0, 1.1 и 1.2 в единую модель таймлайна. Планы ссылаются на зарегистрированные ID медиа и используют целые миллисекунды на границе протокола. Набор доступных операций определяют capabilities установленного движка.
 

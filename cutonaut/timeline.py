@@ -6,7 +6,7 @@ from fractions import Fraction
 from uniseg.graphemecluster import grapheme_cluster_boundaries
 
 from .common import CutonautError, digest, identifier, read_json
-from .contracts import EFFECT_ANIM, ENVELOPES, MASK_PARAMS, MAX_DURATION, MAX_ITEMS, POST_FX, VISUAL_FILTERS, validate_doc
+from .contracts import EFFECT_ANIM, ENVELOPES, MASK_PARAMS, MAX_DURATION, MAX_ITEMS, PEAK_LIMIT_FILTERS, POST_FX, VISUAL_FILTERS, validate_doc
 from .curves import rect_in_bounds
 from .media import hardware
 from .project import stream_of
@@ -276,7 +276,7 @@ def check_effects(effects, duration, tl, path, *, audio=False, legacy=False, see
         params = effect if legacy else effect["params"]
         if kind in {"crop", "blur_region"}:
             check_rect(params, where)
-        if not audio and kind in POST_FX:
+        if not audio and kind in VISUAL_FILTERS:
             missing = set(VISUAL_FILTERS[kind]) - set(hardware()["filters"])
             require(not missing, "FILTER_UNAVAILABLE", f"FFmpeg needs {', '.join(sorted(missing))}", where)
         if audio and kind not in ENVELOPES:
@@ -668,7 +668,8 @@ def compile_plan(project, plan):
     if master.get("peak_strategy") == "limit":
         require(master.get("normalization", "two_pass") == "two_pass" and master.get("limiter", True),
                 "MASTER_STRATEGY", "peak_strategy=limit requires two_pass and limiter", "/master_audio")
-        require("alimiter" in hardware()["filters"], "FILTER_UNAVAILABLE", "FFmpeg needs alimiter", "/master_audio")
+        missing = set(PEAK_LIMIT_FILTERS) - set(hardware()["filters"])
+        require(not missing, "FILTER_UNAVAILABLE", f"FFmpeg needs {', '.join(sorted(missing))}", "/master_audio")
     count = sum(len(track.items) for track in [*tl.video, *tl.audio])
     require(0 < tl.duration <= MAX_DURATION and count <= 2 * MAX_ITEMS, "PLAN_LIMIT",
             "Output duration or item count exceeds the profile limit")

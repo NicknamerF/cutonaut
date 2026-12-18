@@ -40,3 +40,5 @@ For a slow local pipeline, rerun equivalent commands with `--profile --json`; re
 For local narration use `tts voices --json`, `tts doctor --test --json` and `tts synth --voice ID --language LANG --text-file FILE --json`. Use the returned registered audio asset in CEP. Run `tts prepare ID --allow-download` only when model downloading is authorized.
 
 Use `benchmark run NEW_DIR --trials 3 --json` for repeatable technical measurements. Match fixture, settings and hardware when using `benchmark compare`. Keep field projects and their analytical artifacts private. Use `docs/BENCHMARKS.md` for the separate human review rubric.
+
+Use `catalog picture visual.exposure --check --json`, `catalog picture visual.lut3d --check --json` or `catalog sound audio.peak-limit --check --json` when planning those operations on a new FFmpeg installation.
