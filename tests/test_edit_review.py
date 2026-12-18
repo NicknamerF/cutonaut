@@ -90,3 +90,54 @@ def test_output_evidence_and_cut_batch(edit_project, tmp_path):
     assert batch["items"][0]["files"] == ["cut-48-timeline.json"]
     assert not list((project.root / "plans").iterdir())
     assert file_hash(source) == original
+
+
+def test_preview_comparison_reuses_cache_and_keeps_plan_experiments_isolated(edit_project, tmp_path):
+    from copy import deepcopy
+
+    from cutonaut.media import probe
+
+    project, source, plan = edit_project
+    plan_b, plan_c = deepcopy(plan), deepcopy(plan)
+    plan_b["plan_id"], plan_c["plan_id"] = "quiet", "shorter"
+    plan_b["timeline"][0]["audio_effects"] = [
+        {"command_id": "balance", "type": "gain", "start_ms": 0, "end_ms": 1000, "db": -6}]
+    plan_c["timeline"][0].update(out_ms=900, speed=1.5, video_effects=[
+        {"command_id": "grade", "type": "color", "start_ms": 0, "end_ms": 600, "saturation": 0},
+        {"command_id": "title", "type": "caption", "start_ms": 0, "end_ms": 600, "text": "Variant"}])
+    plan_c["timeline"][1]["transition_in"] = {"type": "crossfade", "duration_ms": 100}
+    files = [tmp_path / f"{entry['plan_id']}.json" for entry in (plan, plan_b, plan_c)]
+    for path, entry in zip(files, (plan, plan_b, plan_c)):
+        write_json(path, entry)
+    checksums = [file_hash(path) for path in [source, *files]]
+    cli(project, "compile", files[0])
+    saved = project.root / "plans" / "draft.json"
+    revision = file_hash(saved)
+
+    audio = cli(project, "preview-batch", *files, "--audio-only", "--end-ms", 1800)
+    assert not list((project.root / "cache" / "video").glob("*.mp4"))
+    assert audio["variants"][1]["cache"] == {"audio_hits": 2, "audio_built": 0}
+    waves = []
+    for row in audio["variants"]:
+        artifact = Path(audio["package"]) / row["file"]
+        assert probe(artifact)["streams"][0]["codec_name"] == "pcm_f32le"
+        pcm = tmp_path / f"{row['plan_id']}.f32"
+        ffmpeg(["-i", artifact, "-f", "f32le", pcm])
+        waves.append(np.fromfile(pcm, dtype="<f4").reshape(-1, 2))
+    assert all(len(wave) == 86400 for wave in waves)
+    np.testing.assert_allclose(waves[1][480:47520], waves[0][480:47520] * 10**(-6/20), atol=1e-6)
+    assert np.abs(waves[2][30000:48000]).max() < .001
+
+    video = cli(project, "preview-batch", *files, "--end-ms", 1800)
+    assert video["variants"][1]["cache"]["video_built"] == 0
+    assert video["variants"][1]["cache"]["video_hits"] == 2
+    for row, colored in zip(video["variants"], [True, True, False]):
+        artifact = Path(video["package"]) / row["file"]
+        image = tmp_path / f"{row['plan_id']}.png"
+        ffmpeg(["-ss", "0.2", "-i", artifact, "-frames:v", "1", "-threads", "1", image])
+        r, g, b = Image.open(image).getpixel((150, 100))
+        assert (r > max(g, b) + 60) if colored else (max(r, g, b) - min(r, g, b) < 10)
+        assert int(probe(artifact)["streams"][0]["nb_frames"]) == 36
+    assert [path.name for path in saved.parent.glob("*.json")] == ["draft.json"]
+    assert file_hash(saved) == revision
+    assert [file_hash(path) for path in [source, *files]] == checksums

@@ -1,7 +1,6 @@
 """Bounded OUTPUT evidence from the same composition and mix used by preview."""
 
 from collections import Counter
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -13,17 +12,10 @@ from .event_cards import get_card, list_cards
 from .media import ffmpeg
 from .output_mapping import cut_frames, source_map
 from .timeline import require
-from .video import even, render_video
+from .video import render_video, review_profile
 
 
 CONCAT = ["-f", "concat", "-safe", "0", "-protocol_whitelist", "file,pipe"]
-
-
-def review_profile(tl):
-    scale = min(1., 640 / max(tl.output["width"], tl.output["height"]))
-    return replace(tl, output={**tl.output, "width": even(tl.output["width"] * scale),
-                               "height": even(tl.output["height"] * scale), "quality": "review"},
-                   warnings=list(tl.warnings))
 
 
 def spans_where(mask):

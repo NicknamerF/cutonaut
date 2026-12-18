@@ -11,7 +11,7 @@ from .audio import loudness, master_filter, mix_audio, pcm_input
 from .common import CutonautError, atomic_text, file_hash, notice, publication, timestamp, write_json
 from .media import ffmpeg, hardware, media_input, probe, seconds
 from .timeline import require
-from .video import even, render_video
+from .video import render_video, review_profile
 
 
 def report_base(tl):
@@ -100,8 +100,7 @@ def render(project, tl, *, output=None, preview=False, start_ms=None, end_ms=Non
     report_path = project.safe_output(output.with_name(output.stem + ".report.json"))
     require(overwrite or not report_path.exists(), "OUTPUT_EXISTS", f"Render report already exists: {report_path}")
     if preview:
-        scale = min(1., 640 / max(tl.output["width"], tl.output["height"]))
-        tl.output.update(width=even(tl.output["width"] * scale), height=even(tl.output["height"] * scale), quality="review")
+        tl = review_profile(tl)
     start = start_ms if start_ms is not None else 0
     require(start >= 0 and start < tl.duration, "RENDER_RANGE", "Start must lie within OUTPUT")
     end = end_ms if end_ms is not None else tl.duration

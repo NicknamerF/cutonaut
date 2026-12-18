@@ -2,6 +2,7 @@ import hashlib
 import math
 import os
 import shutil
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 
@@ -21,6 +22,13 @@ def color(value):
 
 def even(value):
     return max(2, 2 * round(value / 2))
+
+
+def review_profile(tl):
+    scale = min(1., 640 / max(tl.output["width"], tl.output["height"]))
+    return replace(tl, output={**tl.output, "width": even(tl.output["width"] * scale),
+                               "height": even(tl.output["height"] * scale), "quality": "review"},
+                   warnings=list(tl.warnings))
 
 
 def font_path():

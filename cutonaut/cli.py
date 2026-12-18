@@ -169,6 +169,12 @@ def parser(machine_mode=False):
         if name == "preview":
             sub.add_argument("--start-ms", type=millis)
             sub.add_argument("--end-ms", type=millis)
+    batch = command("preview-batch", "Compare two or more short CEP plan variants.")
+    batch.add_argument("plans", nargs="+", type=Path)
+    batch.add_argument("--start-ms", type=millis, default=0)
+    batch.add_argument("--end-ms", type=millis)
+    batch.add_argument("--audio-only", action="store_true")
+    batch.add_argument("--encoder", choices=("cpu", "nvenc"), default="cpu")
     inspect = command("inspect", "Read a local JSON artifact, registered resource, or media probe.")
     inspect.add_argument("target", help="resource ID or existing media/JSON file")
     collection_options(inspect)
@@ -365,6 +371,16 @@ def execute(args):
                             model=args.model or local_model(), device=args.device, prompt=args.prompt,
                             require_explicit_model=args.model is None, language=args.language,
                             allow_cpu_fallback=args.allow_cpu_fallback, timeline=timeline)
+        if name == "preview-batch":
+            from .preview_batch import preview_batch
+            result = preview_batch(project, [read_json(path) for path in args.plans],
+                                   start_ms=args.start_ms, end_ms=args.end_ms,
+                                   audio_only=args.audio_only, encoder=args.encoder)
+            try:
+                maintain_render_cache(project)
+            except OSError as error:
+                notice(f"Render cache maintenance: {error}")
+            return result
         from .timeline import compile_plan
         plan = read_json(args.plan or Path("edit_plan.json"))
         timeline = compile_plan(project, plan)

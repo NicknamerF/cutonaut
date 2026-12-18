@@ -218,3 +218,7 @@ Use `cutonaut examples event-card` and `cutonaut schema event-card` to prepare a
 Run `cutonaut review-cuts PLAN.json --count 10 --radius-ms 1250 --json` to page through source joins. Add `--allow-media` for decoded PNG frames and the post-bus, pre-master WAV mix or `--card EVENT_ID` to check SOURCE coverage of an event and its linked setup. Inspect each item's timeline JSON for both clocks and projected words from the plan's saved analysis.
 
 For an arbitrary interval use `cutonaut evidence REQUEST.json --plan PLAN.json --allow-media --json`. Set `plan_id` and use items such as `{"id":"join","type":"output_review","start_ms":1000,"end_ms":3500}`. Each item may cover up to 10 seconds, with 60 seconds per batch. Warning counts in the compact output flag potential clipped words or utterances, abrupt audio, long quiet spans, reused source ranges and near-black frames. Audition the evidence and judge the context before revising the cut.
+
+### Compare draft variants
+
+`cutonaut preview-batch A.json B.json --start-ms 1000 --end-ms 6000 --json` publishes aligned review MP4s and a comparison manifest for two to eight CEP plans. Add `--audio-only` for float WAVs without video rendering. Use full variant plans to change edit boundaries, lead-ins, transitions, titles, speed, effects or balance. The comparison uses a common output window and profile with audio before mastering, and reuses compatible video and audio cache entries. Plan files and saved revisions stay intact.
