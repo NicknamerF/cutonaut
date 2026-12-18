@@ -160,6 +160,10 @@ cutonaut doctor --test-asr --device cuda --json
 
 `prepare-asr` сначала проверяет локальный кеш Hugging Face. Флаг `--allow-download` явно разрешает загрузку выбранной модели. Доступны `tiny`, `base`, `small` и `large-v3-turbo`. Для установки без сети используйте `python -m pip install --no-index --find-links WHEELHOUSE "cutonaut[asr,cuda]==0.1.0"` с заранее подготовленными wheel. Укажите полный каталог модели через `--model` или `CUTONAUT_ASR_MODEL`, либо задайте подготовленный кеш Hugging Face через `HF_HUB_CACHE`. В каталоге модели нужны `model.bin`, `config.json`, `tokenizer.json` и словарь модели. Обычный анализ и doctor работают с локальными файлами.
 
+### Локальная озвучка
+
+Опциональная локальная озвучка использует Piper на CPU. Установите `cutonaut[tts]`, вызовите `cutonaut tts voices --json`, затем подготовьте согласованный голос командой `cutonaut tts prepare ru_RU-denis-medium --allow-download --json`. Проверьте его через `cutonaut tts doctor --test --json`. Вызовите `cutonaut -p PROJECT tts synth --voice ru_RU-denis-medium --language ru --text-file narration.txt --json`. Подставьте возвращённый ID аудиоактива в `audio_bed` или звуковой элемент композиции. Параметры синтеза и происхождение голосов описаны в [руководстве TTS](docs/TTS.md).
+
 ## Текущие ограничения
 
 Основной видеоформат вывода — H.264 в MP4. Ретайм звука поддерживает положительные постоянные скорости на отдельных сегментах. Таймкоды транскрипции оценочные. Редактируемые транскрипты и автоматическая сборка субтитров из ASR пока недоступны. Производительность нового режима анимации в 4K пока не измерена. См. [статус реализации](IMPLEMENTATION_STATUS.md).

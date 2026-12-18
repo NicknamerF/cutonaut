@@ -188,3 +188,13 @@ The installed catalog returns 8 topics and 20, 46 and 66 operation entries for C
 Каталог выдаёт 8 тем и 20, 46 и 66 записей об операциях в CEP 1.0, 1.1 и 1.2 соответственно. Компактный индекс занимает 189 байт UTF-8, запись blur со схемой и примером — 1 448 байт, полная компактная схема — 320 156 байт. Фрагменты и примеры сверяются с поставляемыми схемами. Синтетический план `sequence-mix` компилируется в 20 кадров и 48 000 семплов. Проверка фильтров отражает окружение. Фрагменты требуют родительских объектов и привязки ID, семантику полного плана проверяет `validate`.
 
 `python -m pytest -q -rs`: 58 passed, 2 skipped, 2 subtests passed (156.59 s). Оба пропуска требуют локальной синтетической речи и весов ASR. Pytest предупредил о записи в существующий кеш.
+
+## #19. Local narration / Локальная озвучка
+
+The optional Piper 1.9.2 subprocess supports Denis (Russian) and rdh (Flemish Dutch). Model preparation is opt-in and pinned by revision and weight hash. CPU synthesis registers immutable WAV assets and reuses them for identical requests. Code and voice terms are documented separately in [TTS](docs/TTS.md).
+
+Опциональный процесс Piper 1.9.2 поддерживает Denis (русский) и rdh (фламандский нидерландский). Загрузка требует явного флага, ревизия и хеш весов закреплены. Синтез на CPU регистрирует неизменяемые WAV, повторный запрос возвращает прежний актив. Лицензии кода и условия голосов описаны в [TTS](docs/TTS.md).
+
+Denis, тестовая фраза 5,530 с, PCM16 mono 22 050 Гц, 243 928 байт. Первый запрос 1,947 с, повторный 0,583 с на этой машине. Проверены флаг скачивания, целостность весов, параметры, декодированный WAV, повторное использование, размещение аудиоактива в CEP 1.0 и неизменность источника. Реальный backend проверен с Denis. rdh и оценка произношения на слух в этот прогон не входили.
+
+`python -m pytest -q -rs` с локальным Piper и Denis: 61 passed, 2 skipped, 2 subtests passed (160.45 s). Пропуски требуют локальной синтетической речи и весов ASR. Pytest предупредил о записи в существующий кеш.

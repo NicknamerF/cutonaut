@@ -160,6 +160,10 @@ cutonaut doctor --test-asr --device cuda --json
 
 `prepare-asr` first checks the local Hugging Face cache. `--allow-download` explicitly permits network access for the selected model. Choose `tiny`, `base`, `small` or `large-v3-turbo`. For offline setup, use `python -m pip install --no-index --find-links WHEELHOUSE "cutonaut[asr,cuda]==0.1.0"` with the required wheels already staged. Supply a complete model directory with `--model` or `CUTONAUT_ASR_MODEL`, or point `HF_HUB_CACHE` at a prepared Hugging Face cache. The model directory must include `model.bin`, `config.json`, `tokenizer.json` and the model vocabulary. Ordinary analysis and doctor use local files.
 
+### Local narration
+
+Optional local narration uses Piper on CPU. Install `cutonaut[tts]`, run `cutonaut tts voices --json`, then prepare an approved voice with `cutonaut tts prepare ru_RU-denis-medium --allow-download --json`. Verify it with `cutonaut tts doctor --test --json`. Run `cutonaut -p PROJECT tts synth --voice ru_RU-denis-medium --language ru --text-file narration.txt --json`. Use the returned audio asset ID in `audio_bed` or a composition audio item. See the [TTS guide](docs/TTS.md) for synthesis parameters and voice provenance.
+
 ## Current Limitations
 
 The main video output is H.264 in MP4. Audio retiming supports positive constant rates per segment. Transcription timestamps are estimates. Editable transcripts and automatic subtitle assembly from ASR are unavailable. The new animation path has yet to be benchmarked at 4K. See [implementation status](IMPLEMENTATION_STATUS.md).

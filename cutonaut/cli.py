@@ -98,6 +98,25 @@ def parser(machine_mode=False):
     prepare = command("prepare-asr", "Locate or explicitly download a Faster Whisper model into the local cache.")
     prepare.add_argument("model_name", choices=MODEL_REPOS)
     prepare.add_argument("--allow-download", action="store_true", help="authorize downloading model weights")
+    from .tts import DEFAULT_VOICE, PARAMETERS, VOICES
+
+    tts = command("tts", "Prepare local voices and register synthesized speech as WAV.")
+    tts_actions = tts.add_subparsers(dest="action", required=True)
+    tts_actions.add_parser("voices", help="list curated voices and local preparation status")
+    tts_probe = tts_actions.add_parser("doctor", help="diagnose voice and Piper availability")
+    tts_probe.add_argument("--voice", choices=tuple(VOICES), default=DEFAULT_VOICE)
+    tts_probe.add_argument("--test", action="store_true", help="run a short local inference probe")
+    tts_prepare = tts_actions.add_parser("prepare", help="verify or explicitly download a curated voice")
+    tts_prepare.add_argument("voice", choices=tuple(VOICES))
+    tts_prepare.add_argument("--allow-download", action="store_true")
+    tts_synth = tts_actions.add_parser("synth", help="register one local generated speech WAV")
+    tts_synth.add_argument("--voice", choices=tuple(VOICES), required=True)
+    tts_synth.add_argument("--language", required=True, help="voice language code, e.g. ru")
+    text = tts_synth.add_mutually_exclusive_group(required=True)
+    text.add_argument("--text")
+    text.add_argument("--text-file", type=Path, help="UTF-8 narration file")
+    for key in PARAMETERS:
+        tts_synth.add_argument("--" + key.replace("_", "-"), type=float)
     init = command("init", "Create a project and optionally import source files in one operation.")
     init.add_argument("directory", nargs="?", type=Path, help="default: current directory")
     init.add_argument("--id", dest="project_id", help="optional stable project ID")
@@ -272,6 +291,19 @@ def execute(args):
             return {"examples": list(EXAMPLES)}
         template = files("cutonaut").joinpath("examples", EXAMPLES[args.example])
         return json.loads(template.read_text(encoding="utf-8"))
+    if name == "tts":
+        from .tts import PARAMETERS, list_voices, prepare_voice, read_text, synthesize, tts_doctor
+
+        if args.action == "voices":
+            return list_voices()
+        if args.action == "doctor":
+            return tts_doctor(args.voice, args.test)
+        if args.action == "prepare":
+            target = prepare_voice(args.voice, args.allow_download)
+            return {"voice": args.voice, "directory": str(target), "status": "prepared"}
+        text = read_text(args.text_file) if args.text_file is not None else args.text
+        settings = {key: getattr(args, key) for key in PARAMETERS if getattr(args, key) is not None}
+        return synthesize(Project(find_project(args.project)), text, args.voice, args.language, **settings)
     if name == "prepare-asr":
         path = prepare_model(args.model_name, args.allow_download)
         return {"model": str(path), "model_name": args.model_name}
@@ -512,7 +544,7 @@ def main(argv=None):
             from .performance import PipelineProfile
 
             if parsed.command not in {"analyze", "evidence", "review-cuts", "preview", "preview-batch",
-                                      "render", "audio-preflight", "doctor"}:
+                                      "render", "audio-preflight", "doctor", "tts"}:
                 raise CutonautError("CLI_ARGUMENTS", "--profile requires an analysis, review or render command")
             with PipelineProfile() as profile:
                 result = execute(parsed)

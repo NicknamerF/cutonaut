@@ -469,6 +469,9 @@ def capabilities(machine, project=None):
         "supported_protocol_versions": list(VERSIONS),
         **({"project_id": project.id} if project else {}),
         "features": {
+            "tts": {"command": "tts", "backend": "piper", "device": "cpu", "optional_extra": "tts",
+                    "voice_discovery": "tts voices", "readiness": "tts doctor --test",
+                    "format": "pcm_s16le_wav", "registered_kind": "audio", "download_requires_flag": True},
             "cep_catalog": {"command": "catalog", "default_protocol": VERSIONS[-1],
                             "schema_fragments": True, "local_filter_check": "--check"},
             "editing_guide": {"command": "guide topics", "languages": ["en", "ru"],

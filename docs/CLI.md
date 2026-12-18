@@ -159,3 +159,9 @@ Run `cutonaut guide topics` for the editing index, then `cutonaut guide topics s
 Use `cutonaut catalog`, then `cutonaut catalog picture --protocol 1.2`. Request one operation with `cutonaut catalog picture visual.blur --schema --example --check --json`. The version filters the shipped CEP schema. `--check` reports missing local FFmpeg filters. Insert `example` at the reported `location` in a full plan, bind registered IDs and validate the plan.
 
 Вызовите `cutonaut catalog`, затем `cutonaut catalog picture --protocol 1.2`. Запросите одну операцию через `cutonaut catalog picture visual.blur --schema --example --check --json`. Версия фильтрует поставляемую схему CEP. `--check` сообщает об отсутствующих локальных фильтрах FFmpeg. Вставьте `example` в полное описание плана по адресу `location`, подставьте зарегистрированные ID и провалидируйте план.
+
+### Local narration / Локальная озвучка
+
+Commands, parameters, models and licenses are listed in the [TTS guide](TTS.md).
+
+Команды, параметры, модели и лицензии перечислены в [руководстве TTS](TTS.md).

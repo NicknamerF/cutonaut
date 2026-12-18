@@ -36,3 +36,5 @@ For A/B decisions, create complete CEP variants and call `preview-batch A.json B
 Run `audio-preflight PLAN --json` before expensive video rendering. Use `--bus ID` to measure a declared dialogue or music bus and `--voice-target-lufs -23` for optional source-level gain suggestions. Read gain constraints and audition the retained M4A with `--allow-media`. Choose independent stream gains or audio item processing explicitly. For CEP 1.2, audition `peak_strategy: limit` only when extra peak limiting suits the edit.
 
 For a slow local pipeline, rerun equivalent commands with `--profile --json`; record cold versus warm cache, stage durations and the actual backend. Compare the same sources, ranges and settings. Python peak RSS describes the coordinator, and available CUDA ASR memory is a worker snapshot. NVENC identifies the encoding backend. Composition and mixing can still run on CPU.
+
+For local narration use `tts voices --json`, `tts doctor --test --json` and `tts synth --voice ID --language LANG --text-file FILE --json`. Use the returned registered audio asset in CEP. Run `tts prepare ID --allow-download` only when model downloading is authorized.
